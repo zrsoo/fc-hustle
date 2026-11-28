@@ -31,6 +31,11 @@ FOLLOW_MAX_CHECKS = 40
 # while reading at every pushed-back end (15-30 s) took ~60% of status reads in
 # hot hours (live 2026-11-28: 1,063 rechecks/h) and starved the ladders.
 WAR_RECHECK = 60.0
+# A status read takes up to 10 listings: a read waits until 10 are due, or until the
+# oldest has been due this long. Before, 144 of 471 reads an hour carried only 1-2
+# listings (live 2026-11-28). Reads up to 223 s after an end still gave its final state.
+READ_HOLD = 30.0
+BATCH = 10
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS ladder_v1(definition_id INTEGER NOT NULL, at REAL NOT NULL, page_low INTEGER,
@@ -137,15 +142,28 @@ class Collector:
         ``first``: listings not read since their end, and bidding wars more than
         WAR_RECHECK overdue for their next read; these come before every search.
         Otherwise: the bidding wars due now, which wait behind the ladders of cards
-        with live discovery follows (run)."""
+        with live discovery follows (run).
+
+        A read waits until it can carry BATCH listings (the other kind fills it), or
+        until its oldest has been due READ_HOLD; one to be read singly is read at once."""
         now = self.now()
-        which = 'AND (checks=0 OR expires_at+?<=?)' if first else 'AND checks>0'
-        args = (FOLLOW_GRACE, now, WAR_RECHECK, now) if first else (FOLLOW_GRACE, now)
-        rows = self.db.execute(f'''SELECT trade_id,item_id,definition_id,single,checks FROM followed_v1
-            WHERE status='open' AND expires_at+?<=? {which} ORDER BY expires_at LIMIT 10''', args).fetchall()
+        def due(which, args):
+            return self.db.execute(f'''SELECT trade_id,item_id,definition_id,single,checks,expires_at FROM followed_v1
+                WHERE status='open' AND expires_at+?<=? {which} ORDER BY expires_at LIMIT {2*BATCH}''', (FOLLOW_GRACE, now, *args)).fetchall()
+        first_class = ('AND (checks=0 OR expires_at+?<=?)', (WAR_RECHECK, now))
+        rest_class = ('AND checks>0', ())
+        rows = due(*(first_class if first else rest_class))[:BATCH]
         if not rows: return False
-        if any(r[3] for r in rows): rows = [next(r for r in rows if r[3])]
-        targets = [dict(trade_id=t, item_id=i, definition_id=d) for t, i, d, _, _ in rows]
+        if any(r[3] for r in rows):
+            rows = [next(r for r in rows if r[3])]
+        else:
+            # Fill the read with the other listings due (no extra read), and hold it
+            # until it is full or its oldest listing has waited READ_HOLD.
+            oldest = rows[0][5]
+            have = {r[0] for r in rows}
+            rows += [r for r in due(*(rest_class if first else first_class)) if r[0] not in have and not r[3]][:BATCH-len(rows)]
+            if len(rows) < BATCH and now-(oldest+FOLLOW_GRACE) < READ_HOLD: return False
+        targets = [dict(trade_id=t, item_id=i, definition_id=d) for t, i, d, *_ in rows]
         self.c.store.require_supervision()
         self.count('status_reads')
         try:
@@ -167,7 +185,7 @@ class Collector:
                     self.count('lost')
                 return True
             seen = {r['trade_id']: r for r in v['auctions']}
-            for t, _, _, _, checks in rows:
+            for t, _, _, _, checks, _ in rows:
                 r = seen.get(t)
                 if r is None:
                     self.db.execute("UPDATE followed_v1 SET status='missing',checked_at=?,checks=checks+1 WHERE trade_id=?", (now, t))

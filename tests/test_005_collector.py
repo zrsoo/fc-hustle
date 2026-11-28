@@ -181,7 +181,7 @@ class Collect(unittest.TestCase):
         self.assertEqual(checks, 1)
         self.assertGreaterEqual(exp-at, col.WAR_RECHECK)
         self.assertFalse(c.follow_due(first=False), 'not read again within the minute')
-        h.clock.value += col.WAR_RECHECK+col.FOLLOW_GRACE
+        h.clock.value += col.WAR_RECHECK+col.FOLLOW_GRACE+col.READ_HOLD
         self.assertTrue(c.follow_due(first=False))
 
     def order(self, *, live, just_ended):
@@ -197,11 +197,11 @@ class Collect(unittest.TestCase):
         disc = [t for (t,) in self.rows(m, "SELECT trade_id FROM followed_v1 WHERE source='discovery' ORDER BY rowid")]
         with m.db:
             m.db.execute("UPDATE followed_v1 SET status='expired' WHERE source!='discovery'")
-            m.db.execute('UPDATE followed_v1 SET checks=1,expires_at=? WHERE trade_id=?', (now-10, disc[0]))
+            m.db.execute('UPDATE followed_v1 SET checks=1,expires_at=? WHERE trade_id=?', (now-45, disc[0]))
             m.db.execute("UPDATE followed_v1 SET expires_at=?,status=? WHERE trade_id=?",
                          (now+600, 'open' if live else 'expired', disc[1]))
             m.db.execute("UPDATE followed_v1 SET expires_at=?,status=? WHERE trade_id=?",
-                         (now-10, 'open' if just_ended else 'expired', disc[2]))
+                         (now-45, 'open' if just_ended else 'expired', disc[2]))
             if not live:
                 m.db.execute('UPDATE followed_v1 SET definition_id=456 WHERE trade_id=?', (disc[0],))
                 m.db.execute('INSERT INTO ladder_v1(definition_id,at,steps,searches) VALUES(456,?,0,2)', (now,))
@@ -221,11 +221,63 @@ class Collect(unittest.TestCase):
 
     def test_a_just_ended_listing_is_read_before_even_an_urgent_ladder(self):
         done, disc = self.order(live=True, just_ended=True)
-        self.assertEqual(done[:3], [('read', (disc[2],)), ('ladder', 123), ('read', (disc[0],))])
+        # Before the urgent ladder, and the due war fills the rest of that one read.
+        self.assertEqual(done[:2], [('read', (disc[2], disc[0])), ('ladder', 123)])
 
     def test_without_live_discovery_follows_the_war_is_read_before_the_ladder(self):
         done, disc = self.order(live=False, just_ended=False)
         self.assertEqual(done[:2], [('read', (disc[0],)), ('ladder', 123)])
+
+    def held(self, *, ended=(), wars=(), single=()):
+        """A collector with followed listings due: ``ended`` (just ended) and ``wars``
+        (read before), each given as seconds they have been due, and ``single`` ones
+        the page must read one by one. Returns it and the reads it makes."""
+        h, m = self.make(); self.collect(h); self.collect(h)
+        c = h.controller.collector; now = c.now()
+        with m.db:
+            m.db.execute("UPDATE followed_v1 SET status='expired'")
+            for k, (age, checks, one) in enumerate([(a, 0, 0) for a in ended]+[(a, 1, 0) for a in wars]+[(a, 0, 1) for a in single]):
+                m.db.execute("""INSERT INTO followed_v1(trade_id,item_id,definition_id,source,seen_at,expires_at,buy_now,
+                    status,checks,single) VALUES(?,?,456,'index',?,?,1000,'open',?,?)""",
+                    (f't{k}', f'i{k}', now-900, now-col.FOLLOW_GRACE-age, checks, one))
+        reads = []
+        c.c.adapter.status_batch = lambda ids, targets: (reads.append([t['trade_id'] for t in targets]),
+                                                         dict(success=True, auctions=[]))[1]
+        return h, m, c, reads
+
+    def test_a_read_waits_while_it_is_not_full_and_its_oldest_is_fresh(self):
+        # Live 2026-11-28: 144 of 471 status reads an hour carried 1-2 listings.
+        h, m, c, reads = self.held(ended=[1, 2, 3])
+        self.assertFalse(c.follow_due()); self.assertEqual(reads, [])
+        self.assertEqual(self.rows(m, "SELECT count(*) FROM followed_v1 WHERE status='open'"), [(3,)])
+        h.clock.value += col.READ_HOLD
+        self.assertTrue(c.follow_due())
+        self.assertEqual(sorted(reads[0]), ['t0', 't1', 't2'])
+
+    def test_a_full_read_does_not_wait(self):
+        h, m, c, reads = self.held(ended=[1]*10)
+        self.assertTrue(c.follow_due()); self.assertEqual(len(reads[0]), 10)
+
+    def test_just_ended_listings_and_due_wars_together_can_fill_a_read(self):
+        h, m, c, reads = self.held(ended=[1]*6, wars=[1]*4)
+        self.assertTrue(c.follow_due()); self.assertEqual(len(reads[0]), 10)
+        self.assertFalse(c.follow_due(first=False), 'the wars were read with them')
+
+    def test_a_read_never_carries_more_than_ten(self):
+        h, m, c, reads = self.held(ended=[40]*13, wars=[40]*13)
+        while c.follow_due() or c.follow_due(first=False): pass
+        self.assertTrue(all(len(r) <= 10 for r in reads))
+        self.assertEqual(len({t for r in reads for t in r}), 26, 'each listing read once')
+
+    def test_a_listing_to_read_singly_is_read_at_once_and_alone(self):
+        h, m, c, reads = self.held(ended=[1, 1], single=[1])
+        self.assertTrue(c.follow_due()); self.assertEqual(reads, [['t2']])
+
+    def test_held_wars_are_not_forgotten(self):
+        h, m, c, reads = self.held(wars=[1])
+        self.assertFalse(c.follow_due(first=False))
+        h.clock.value += col.READ_HOLD
+        self.assertTrue(c.follow_due(first=False)); self.assertEqual(reads, [['t0']])
 
     def test_relist_only_reads_coins_every_five_minutes_while_the_collector_gets_answers(self):
         # Live 2026-11-28: a balance read every ~30 s hold was ~80 of ~700 requests/h.
