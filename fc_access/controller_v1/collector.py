@@ -332,8 +332,14 @@ class Collector:
                 alive = min(known.values(), default=None)
                 if alive == base:
                     settled = base
-                    depth = {5: (count(five if full else w_rows, base, 5), int(full and five_full)),
-                             10: (count(w_rows, base, 10), int(full))}
+                    # A full page shows only 21 of its range and can lack the base itself (live
+                    # 2026-11-30: n5 = 0 beside a settled low): a depth read from one is a lower
+                    # bound, of what both pages showed plus the base.
+                    near = {r['trade_id'] for r in w_rows+(five or []) if r['trade_id'] in known}
+                    near |= {t for t, price in known.items() if price == base}
+                    least = lambda pct: count([{'buy_now_price': known[t]} for t in near], base, pct)
+                    depth = {5: (least(5) if full and five_full else count(five if full else w_rows, base, 5), int(full and five_full)),
+                             10: (least(10) if full else count(w_rows, base, 10), int(full))}
                     break
                 if alive is None: break
                 # The base is gone (or a cheaper listing appeared, which this page covers).

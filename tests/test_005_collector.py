@@ -238,6 +238,8 @@ class Collect(unittest.TestCase):
         self.collect(h); self.collect(h)
         (row,) = self.rows(m, self.LADDER)
         self.assertEqual(row[1:3], (11000, 11000), 'still the base')
+        self.assertEqual((row[4], row[6]), (1, 1), 'both pages were full')
+        self.assertEqual((row[3], row[5]), (22, 22), 'the 21 shown and the base, which neither page showed')
 
     def test_an_older_database_gains_the_settled_low_and_keeps_its_rows(self):
         h, m = self.make()
