@@ -111,6 +111,94 @@ class Collect(unittest.TestCase):
         self.assertEqual(lad, [(10000, 1)])
         self.assertIn(10500, self.depth_searches(h), '+10% full: +5% needs its own search')
 
+    def bargain(self, h, *listings):
+        """Listings (price, number, pages): each is bought once that many pricing pages showed it."""
+        left = {f'trade:{n:024x}': k for _, n, k in listings}
+        h.ea.offers = h.ea.offers + [auction(123, p, n) for p, n, _ in listings]
+        shared = h.ea.shared
+        def page(c, at):
+            v = shared(c, at)
+            if c['operation'] == 'search' and c['params'].get('purpose') == 'pricing':
+                for r in v['result']['auctions']:
+                    if r['trade_id'] in left: left[r['trade_id']] -= 1
+                h.ea.offers = [o for o in h.ea.offers if left.get(o['trade_id'], 1) > 0]
+            return v
+        h.ea.shared = page
+
+    LADDER = 'SELECT page_low,true_low,settled_low,n5,more5,n10,more10 FROM ladder_v1'
+
+    def crowded(self, h):
+        self.paged(h)
+        h.ea.offers = [auction(123, 12000, 4000+k) for k in range(21)] +                       [auction(123, p, 3000+k) for k, p in enumerate((10000, 10250, 10500, 10750))]
+
+    def test_a_bargain_gone_before_counting_leaves_depth_from_the_next_listing(self):
+        h, m = self.make(); self.crowded(h); self.bargain(h, (6000, 2500, 1))
+        self.collect(h); self.collect(h)
+        # The walk finds 6000, then it is bought: +10% of it (6600) is empty. Counted
+        # from 10000: 10000, 10250, 10500 within +5%, 10750 too within +10%.
+        self.assertEqual(self.rows(m, self.LADDER), [(12000, 6000, 10000, 3, 0, 4, 0)])
+
+    def test_a_bargain_still_on_offer_settles_at_itself(self):
+        h, m = self.make(); self.crowded(h); self.bargain(h, (6000, 2500, 99))
+        self.collect(h); self.collect(h)
+        self.assertEqual(self.rows(m, self.LADDER), [(12000, 6000, 6000, 1, 0, 1, 0)])
+
+    def test_two_bargains_gone_in_turn_take_two_recounts(self):
+        h, m = self.make(); self.crowded(h)
+        # Both are bought after the walk step that shows them: each recount finds its base gone.
+        self.bargain(h, (6000, 2500, 1), (8000, 2501, 1))
+        self.collect(h); self.collect(h)
+        (row,) = self.rows(m, self.LADDER)
+        self.assertEqual(row[1:3], (6000, 10000)); self.assertEqual(row[3:], (3, 0, 4, 0))
+
+    def test_depth_is_left_empty_when_no_base_can_be_settled(self):
+        h, m = self.make(); self.crowded(h)
+        # Every listing the recounts try is gone by the time they count it.
+        self.bargain(h, *[(6000+500*k, 2500+k, 1) for k in range(6)])
+        shared = h.ea.shared
+        def emptied(c, at):
+            v = shared(c, at)
+            if c['operation'] == 'search' and c['params'].get('purpose') == 'pricing' and                     any(o['buy_now_price'] < 10000 for o in h.ea.offers) is False:
+                h.ea.offers = []
+            return v
+        h.ea.shared = emptied
+        self.collect(h); self.collect(h)
+        (row,) = self.rows(m, self.LADDER)
+        self.assertIsNotNone(row[1], 'the cheapest listing seen is still recorded')
+        self.assertEqual(row[2:], (None,)*5, 'no settled low and no depth, rather than a wrong count')
+
+    def test_depth_is_left_empty_when_nothing_is_left_on_offer(self):
+        h, m = self.make(); h.ea.offers = []
+        self.bargain(h, (9000, 2500, 1))
+        self.collect(h); self.collect(h)
+        self.assertEqual(self.rows(m, self.LADDER), [(9000, 9000, None, None, None, None, None)])
+
+    def test_a_first_page_low_gone_before_the_wide_search_is_not_the_base(self):
+        h, m = self.make(); self.bargain(h, (11500, 2500, 1))
+        # Discovery shows no pricing page, so the ladder's first page is the one that shows it.
+        self.collect(h); self.collect(h)
+        (row,) = self.rows(m, self.LADDER)
+        self.assertEqual(row[:3], (11500, 11500, 11750))
+        # 11750: alone within +5% (12250); with 12500 within +10% (12750).
+        self.assertEqual(row[3:], (1, 0, 2, 0))
+
+    def test_a_full_page_lacking_a_listing_does_not_show_it_gone(self):
+        h, m = self.make(); self.paged(h)
+        # Both depth pages show the 21 dearest in range: the cheapest is on offer but on neither.
+        h.ea.offers = [auction(123, 11500, 4000+k) for k in range(21)] + [auction(123, 11000, 2999)]
+        self.collect(h); self.collect(h)
+        (row,) = self.rows(m, self.LADDER)
+        self.assertEqual(row[1:3], (11000, 11000), 'still the base')
+
+    def test_an_older_database_gains_the_settled_low_and_keeps_its_rows(self):
+        h, m = self.make()
+        m.db.execute('DROP TABLE IF EXISTS ladder_v1')
+        m.db.execute('CREATE TABLE ladder_v1(definition_id INTEGER NOT NULL, at REAL NOT NULL, page_low INTEGER, true_low INTEGER, '
+                     'steps INTEGER NOT NULL, n5 INTEGER, more5 INTEGER, n10 INTEGER, more10 INTEGER, searches INTEGER NOT NULL)')
+        m.db.execute('INSERT INTO ladder_v1 VALUES(9,1.0,100,100,0,1,0,1,0,2)'); m.db.commit()
+        col.Collector(h.controller); col.Collector(h.controller)
+        self.assertEqual(self.rows(m, 'SELECT definition_id,true_low,n5,settled_low FROM ladder_v1'), [(9, 100, 1, None)])
+
     def test_ladder_pages_feed_up_to_ten_follows_each_and_depth_pages_too(self):
         h, m = self.make()
         h.ea.offers = [auction(123, 11500+250*(k % 2), 3000+k) for k in range(20)] + [auction(123, 11000, 2999)]

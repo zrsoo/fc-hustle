@@ -4,7 +4,7 @@ and trade status reads, never a bid or a listing.
 Four streams, all in market-data.sqlite3, run in the idle time of each hold:
 - ladder: per card about hourly (held cards, priced cards and the universe), a
           page sample (samples_v1), the true cheapest buy-now and the listings
-          within +5% and +10% of it (ladder_v1);
+          within +5% and +10% of the cheapest still on offer when counting (ladder_v1);
 - follow: listings sampled from every price page (up to 10 each, 'depth' for
           the ladder's depth pages nearest the true low), and every auction a
           discovery search shows, followed with trade status reads until they
@@ -23,6 +23,10 @@ UNIVERSE_HOURS = 24
 # Listings followed per price-search page (spread from cheapest to dearest).
 FOLLOW_PER_PAGE = 10
 LADDER_STEPS = 6
+# A listing found at the bottom of a walk can be gone by the depth search (live
+# 2026-11-28/29: 29% of ladders; 14% had nothing within +5% left). Depth is then
+# counted again from the cheapest listing still on offer, up to this many more times.
+LADDER_RECOUNTS = 2
 FOLLOW_GRACE = 5.0
 # A bid near the end pushes an auction's end back (~30 s; live bidding wars ran
 # minutes), so a still-running auction is checked again up to this many times.
@@ -39,7 +43,8 @@ BATCH = 10
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS ladder_v1(definition_id INTEGER NOT NULL, at REAL NOT NULL, page_low INTEGER,
-    true_low INTEGER, steps INTEGER NOT NULL, n5 INTEGER, more5 INTEGER, n10 INTEGER, more10 INTEGER, searches INTEGER NOT NULL);
+    true_low INTEGER, steps INTEGER NOT NULL, n5 INTEGER, more5 INTEGER, n10 INTEGER, more10 INTEGER, searches INTEGER NOT NULL,
+    settled_low INTEGER);
 CREATE INDEX IF NOT EXISTS ladder_v1_def_at ON ladder_v1(definition_id, at);
 CREATE TABLE IF NOT EXISTS followed_v1(trade_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, definition_id INTEGER NOT NULL,
     source TEXT NOT NULL, band TEXT, seen_at REAL NOT NULL, expires_at REAL NOT NULL, starting_bid INTEGER,
@@ -78,6 +83,9 @@ class Collector:
         self.c = controller
         self.db = controller.market_data.db
         self.db.executescript(SCHEMA)
+        # Databases made before settled_low keep their rows with it NULL.
+        if 'settled_low' not in {r[1] for r in self.db.execute('PRAGMA table_info(ladder_v1)')}:
+            self.db.execute('ALTER TABLE ladder_v1 ADD COLUMN settled_low INTEGER')
         # Status reads work only for trades this page load has seen in a search; a
         # new worker may run on a reloaded page, so earlier open listings are lost
         # (reading them would fail and count as persistent read failures).
@@ -258,48 +266,75 @@ class Collector:
         After the first page (low L), one search up to L+10%: when it holds fewer
         than a page (21), it is every listing in that range, so its cheapest is the
         true low and both depths count from it (2 searches). Otherwise walk down
-        with a falling max buy-now, then count the depths (live: ~43% complete)."""
+        with a falling max buy-now, then count the depths (live: ~43% complete).
+
+        true_low is the cheapest listing the walk saw. The depths count from
+        settled_low, the cheapest one still on offer when they were counted: usually
+        the same, but a bargain is often gone seconds after the walk found it. Both
+        depths are NULL when no base could be settled."""
         searches = self.stats.get('searches', 0)
-        v = self.search(Search.pricing(d))
+        # Listings this ladder has seen and no later page has shown gone.
+        known = {}
+        def page(max_buy=None):
+            v = self.search(Search.pricing(d, max_buy=max_buy) if max_buy else Search.pricing(d))
+            rows = rows_of(v, d)
+            full = bool((v.get('coverage') or {}).get('has_more')) or len(rows) >= 21
+            if max_buy and not full:
+                # Such a page holds every listing up to max_buy: an earlier one it lacks is gone.
+                there = {r['trade_id'] for r in rows}
+                for t in [t for t, price in known.items() if price <= max_buy and t not in there]: del known[t]
+            known.update((r['trade_id'], r['buy_now_price']) for r in rows)
+            return v, rows, full
+        v, rows, _ = page()
         self.c._record_search(d, v, source)
-        rows = rows_of(v, d); self.follow(v, source, rows=rows)
+        self.follow(v, source, rows=rows)
         page_low = min((r['buy_now_price'] for r in rows), default=None)
-        low, steps, depth = page_low, 0, {5: (None, None), 10: (None, None)}
+        low, steps, settled, depth = page_low, 0, None, {5: (None, None), 10: (None, None)}
         count = lambda rs, base, pct: sum(1 for r in rs if r['buy_now_price'] <= floor_tick(int(base*(100+pct)/100)))
-        wide = []
+        ten = None  # a page already searched that covers +10% of the base to count from
         if low:
             # Depth pages hold the listings nearest the true low: follow them too
             # (source 'depth'), at no extra search.
-            wide_v = self.search(Search.pricing(d, max_buy=floor_tick(int(low*110/100))))
-            wide = rows_of(wide_v, d); self.follow(wide_v, 'depth', rows=wide)
-        if low and wide and len(wide) < 21:
-            low = min(low, min(r['buy_now_price'] for r in wide))
-            depth = {pct: (count(wide, low, pct), 0) for pct in (5, 10)}
-        elif low:
-            while steps < LADDER_STEPS and low > 150:
-                steps += 1
-                cheaper = rows_of(self.search(Search.pricing(d, max_buy=below(low))), d)
-                if not cheaper: break
-                low = min(r['buy_now_price'] for r in cheaper)
-            # +10% first: when that page is not full it holds every listing within
-            # +5% too, so both depths come from one search, at one moment (counting
-            # them from two searches seconds apart let a sale in between give
-            # n5 > n10 or n5 = 0, and cost a search).
-            for pct in (10, 5):
-                if pct == 5 and not depth[10][1]:
-                    depth[5] = (count(w_rows, low, 5), 0)
-                    continue
-                if pct == 10 and low == page_low:
-                    w_rows, more = wide, 1  # the same range, already searched: a full page
-                else:
-                    w = self.search(Search.pricing(d, max_buy=floor_tick(int(low*(100+pct)/100))))
-                    w_rows = rows_of(w, d); self.follow(w, 'depth', rows=w_rows)
-                    more = 1 if (w.get('coverage') or {}).get('has_more') or len(w_rows) >= 21 else 0
-                depth[pct] = (len(w_rows), more)
+            wide_v, wide, wide_full = page(floor_tick(int(low*110/100)))
+            self.follow(wide_v, 'depth', rows=wide)
+            ten = (wide, wide_full)
+            if wide and not wide_full:
+                low = min(low, min(r['buy_now_price'] for r in wide))
+            else:
+                while steps < LADDER_STEPS and low > 150:
+                    steps += 1
+                    _, cheaper, _ = page(below(low))
+                    if not cheaper: break
+                    low = min(r['buy_now_price'] for r in cheaper)
+                # The wide page's +10% range is the base's own only when the walk found nothing cheaper.
+                if low != page_low: ten = None
+            base = low
+            for _ in range(LADDER_RECOUNTS+1):
+                # +10% first: when that page is not full it holds every listing within
+                # +5% too, so both depths come from one search, at one moment (counting
+                # them from two searches seconds apart let a sale in between give
+                # n5 > n10 or n5 = 0, and cost a search).
+                if ten is None:
+                    w, w_rows, full = page(floor_tick(int(base*110/100))); self.follow(w, 'depth', rows=w_rows)
+                    ten = (w_rows, full)
+                w_rows, full = ten; five = None
+                if full:
+                    w, five, five_full = page(floor_tick(int(base*105/100))); self.follow(w, 'depth', rows=five)
+                alive = min(known.values(), default=None)
+                if alive == base:
+                    settled = base
+                    depth = {5: (count(five if full else w_rows, base, 5), int(full and five_full)),
+                             10: (len(w_rows) if full else count(w_rows, base, 10), int(full))}
+                    break
+                if alive is None: break
+                # The base is gone (or a cheaper listing appeared, which this page covers).
+                ten = ten if alive < base and not full else None
+                base = alive
         with self.db:
-            self.db.execute('INSERT INTO ladder_v1 VALUES(?,?,?,?,?,?,?,?,?,?)',
+            self.db.execute('INSERT INTO ladder_v1(definition_id,at,page_low,true_low,steps,n5,more5,n10,more10,searches,'
+                            'settled_low) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                             (d, self.now(), page_low, low, steps, depth[5][0], depth[5][1], depth[10][0], depth[10][1],
-                             self.stats.get('searches', 0)-searches))
+                             self.stats.get('searches', 0)-searches, settled))
         self.count('ladders')
 
     # -- loop ----------------------------------------------------------------
