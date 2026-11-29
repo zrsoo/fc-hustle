@@ -273,22 +273,31 @@ class Collector:
         the same, but a bargain is often gone seconds after the walk found it. Both
         depths are NULL when no base could be settled."""
         searches = self.stats.get('searches', 0)
-        # Listings this ladder has seen and no later page has shown gone.
-        known = {}
+        # Listings this ladder has seen and no later page has shown gone. A listing once
+        # shown gone stays gone (live 2026-11-29: 99% of those had been bought): EA answers
+        # a search it was just asked from a copy up to ~30 s old, which can still show it.
+        known, gone, asked = {}, set(), set()
         def page(max_buy=None):
+            asked.add(max_buy)
             v = self.search(Search.pricing(d, max_buy=max_buy) if max_buy else Search.pricing(d))
             rows = rows_of(v, d)
             full = bool((v.get('coverage') or {}).get('has_more')) or len(rows) >= 21
             if max_buy and not full:
                 # Such a page holds every listing up to max_buy: an earlier one it lacks is gone.
                 there = {r['trade_id'] for r in rows}
-                for t in [t for t, price in known.items() if price <= max_buy and t not in there]: del known[t]
+                for t in [t for t, price in known.items() if price <= max_buy and t not in there]:
+                    del known[t]; gone.add(t)
+            rows = [r for r in rows if r['trade_id'] not in gone]
             known.update((r['trade_id'], r['buy_now_price']) for r in rows)
             return v, rows, full
         v, rows, _ = page()
         self.c._record_search(d, v, source)
         self.follow(v, source, rows=rows)
         page_low = min((r['buy_now_price'] for r in rows), default=None)
+        def unasked(max_buy):
+            # A search not made yet, so not a copy: its few dearer rows do not count.
+            while max_buy in asked: max_buy += step(max_buy)
+            return max_buy
         low, steps, settled, depth = page_low, 0, None, {5: (None, None), 10: (None, None)}
         count = lambda rs, base, pct: sum(1 for r in rs if r['buy_now_price'] <= floor_tick(int(base*(100+pct)/100)))
         ten = None  # a page already searched that covers +10% of the base to count from
@@ -315,16 +324,16 @@ class Collector:
                 # them from two searches seconds apart let a sale in between give
                 # n5 > n10 or n5 = 0, and cost a search).
                 if ten is None:
-                    w, w_rows, full = page(floor_tick(int(base*110/100))); self.follow(w, 'depth', rows=w_rows)
+                    w, w_rows, full = page(unasked(floor_tick(int(base*110/100)))); self.follow(w, 'depth', rows=w_rows)
                     ten = (w_rows, full)
                 w_rows, full = ten; five = None
                 if full:
-                    w, five, five_full = page(floor_tick(int(base*105/100))); self.follow(w, 'depth', rows=five)
+                    w, five, five_full = page(unasked(floor_tick(int(base*105/100)))); self.follow(w, 'depth', rows=five)
                 alive = min(known.values(), default=None)
                 if alive == base:
                     settled = base
                     depth = {5: (count(five if full else w_rows, base, 5), int(full and five_full)),
-                             10: (len(w_rows) if full else count(w_rows, base, 10), int(full))}
+                             10: (count(w_rows, base, 10), int(full))}
                     break
                 if alive is None: break
                 # The base is gone (or a cheaper listing appeared, which this page covers).

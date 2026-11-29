@@ -167,6 +167,55 @@ class Collect(unittest.TestCase):
         self.assertIsNotNone(row[1], 'the cheapest listing seen is still recorded')
         self.assertEqual(row[2:], (None,)*5, 'no settled low and no depth, rather than a wrong count')
 
+    def cached(self, h):
+        """EA answers a pricing search it was just asked from its copy."""
+        shared, copies = h.ea.shared, {}
+        def page(c, at):
+            v = shared(c, at)
+            if c['operation'] == 'search' and c['params'].get('purpose') == 'pricing':
+                key = c['params'].get('max_buy')
+                v['result']['auctions'] = list(copies.setdefault(key, list(v['result']['auctions'])))
+            return v
+        h.ea.shared = page
+
+    def crowded_with_cache(self, h):
+        # 12000s, then 11250s, then four cheap listings and the bargain, all in pages full enough
+        # to walk down; the walk asks max 11000 for the cheap ones, where a recount asks again.
+        self.paged(h)
+        h.ea.offers = [auction(123, 12000, 4000+k) for k in range(21)] + [auction(123, 11250, 4100+k) for k in range(21)] +                       [auction(123, p, 3000+k) for k, p in enumerate((10000, 10250, 10500, 10750))]
+        self.bargain(h, (6000, 2500, 1)); self.cached(h)
+
+    def test_a_listing_shown_gone_is_not_back_from_a_cached_page(self):
+        h, m = self.make(); self.crowded_with_cache(h)
+        self.collect(h); self.collect(h)
+        (row,) = self.rows(m, self.LADDER)
+        self.assertEqual(row[1:4], (6000, 10000, 3), 'the bargain is gone for good, 10000/10250/10500 within +5%')
+
+    def test_a_listing_shown_gone_is_not_back_from_someone_elses_cached_page(self):
+        # EA can answer a search this ladder never made from a copy another user's search left.
+        h, m = self.make(); self.crowded(h)
+        bargain = auction(123, 6000, 2500); shared = h.ea.shared
+        h.ea.offers = h.ea.offers + [bargain]; state = {'bought': False, 'proven': False}
+        def page(c, at):
+            v = shared(c, at); p = c['params']
+            if c['operation'] != 'search' or p.get('purpose') != 'pricing': return v
+            mb = p.get('max_buy'); rows = v['result']['auctions']
+            if mb == 6600: state['proven'] = True  # the recount of the bargain finds it gone
+            if state['proven'] and mb and mb > 6600 and not any(r['trade_id'] == bargain['trade_id'] for r in rows): rows.insert(0, bargain)
+            if not state['bought'] and any(r['trade_id'] == bargain['trade_id'] for r in rows) and mb and mb < 12000:
+                state['bought'] = True; h.ea.offers = [o for o in h.ea.offers if o is not bargain]
+            return v
+        h.ea.shared = page
+        self.collect(h); self.collect(h)
+        self.assertTrue(state['proven'], 'the scenario reached the recount')
+        self.assertEqual(self.rows(m, self.LADDER), [(12000, 6000, 10000, 3, 0, 4, 0)])
+
+    def test_no_depth_search_repeats_a_search_of_the_same_ladder(self):
+        h, m = self.make(); self.crowded_with_cache(h)
+        self.collect(h); self.collect(h)
+        asked = self.depth_searches(h)
+        self.assertEqual(len(asked), len(set(asked)), asked)
+
     def test_depth_is_left_empty_when_nothing_is_left_on_offer(self):
         h, m = self.make(); h.ea.offers = []
         self.bargain(h, (9000, 2500, 1))
