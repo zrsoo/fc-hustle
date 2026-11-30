@@ -358,6 +358,7 @@ def main(argv=None):
     parser.add_argument('--coin-reservation',action='store_true',help='admit auctions only if spendable coins cover their cap')
     parser.add_argument('--interleave',action='store_true',help='acquire and maintain in quiet windows while managing')
     parser.add_argument('--watch-reserve',type=int,default=1,help='clear lost watch-list entries while fewer slots are free')
+    parser.add_argument('--step-up',default='',help='step-up test: cap shares of the resale price, e.g. 0.5,0.65,0.8 (empty: off)')
     parser.add_argument('--bid-at-cap',action='store_true',help='bid the cap at once instead of the minimum')
     parser.add_argument('--rank-bands',action='store_true',help='order bands by measured profit per coin')
     parser.add_argument('--stored-price-rules',action='store_true',help='price acquisitions from stored page tick answers and card limits')

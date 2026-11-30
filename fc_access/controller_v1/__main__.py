@@ -31,6 +31,7 @@ def controller_config(a):
                    coin_reservation=bool(getattr(a,'coin_reservation',False)),
                    interleave=bool(getattr(a,'interleave',False)),
                    watch_reserve=int(getattr(a,'watch_reserve',1) or 1),
+                   step_up=parse_shares(getattr(a,'step_up',None)),
                    bid_at_cap=bool(getattr(a,'bid_at_cap',False)),
                    rank_bands=bool(getattr(a,'rank_bands',False)),
                    stored_price_rules=bool(getattr(a,'stored_price_rules',False)),
@@ -44,6 +45,11 @@ def controller_config(a):
                    collect=bool(getattr(a,'collect',False)),
                    watch_final=bool(getattr(a,'watch_final',False)))
     return replace(config,entry_threshold=0) if config.coin_reservation else config
+
+
+def parse_shares(text):
+    """'0.5,0.8' -> (0.5, 0.8); empty -> (); config validates ranges."""
+    return tuple(float(v) for v in (text or '').split(',') if v.strip())
 
 
 def parse_bands(text):

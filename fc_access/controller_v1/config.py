@@ -89,6 +89,11 @@ class ControllerConfig:
     # Read-only last-minute watch of low-bid auctions (collector.py); needs
     # relist_only and collect, so it can never run beside acquisition.
     watch_final: bool = False
+    # Step-up test: bid the minimum, rebid whenever outbid, up to a cap that is one
+    # of these shares of the quote's resale price (chosen per auction by its trade
+    # id), never above the profit cap. () disables it. Enters only below
+    # controller.STEP_UP_ENTRY of the resale price.
+    step_up: tuple = ()
     market_held_interval: float = 900.0
     market_index_interval: float = 1800.0
     market_index_size: int = 100
@@ -139,6 +144,10 @@ class ControllerConfig:
         if type(self.card_relist) is not bool or type(self.relist_only) is not bool or type(self.collect) is not bool:
             raise ValueError('invalid_controller_config')
         if type(self.watch_final) is not bool or self.watch_final and not (self.relist_only and self.collect):
+            raise ValueError('invalid_controller_config')
+        if (not isinstance(self.step_up, tuple) or len(self.step_up) > 5 or
+                any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 < v <= 1 for v in self.step_up) or
+                self.step_up and (self.bid_at_cap or self.relist_only)):
             raise ValueError('invalid_controller_config')
         if type(self.market_index_size) is not int or not 0 <= self.market_index_size <= 500:
             raise ValueError('invalid_controller_config')

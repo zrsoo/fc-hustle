@@ -881,4 +881,95 @@ class LaunchFlags(unittest.TestCase):
         self.assertEqual(controller_config(lm.parser().parse_args(['launch', '--watch-reserve', '10'])).watch_reserve, 10)
 
 
+class StepUp(Base):
+    """Step-up test: minimum bid, rebid whenever outbid, up to a share of the resale
+    price (12000 in the fixture) fixed by the auction's trade id."""
+    def live(self, count=3, shares=(0.5,), expires=100, **values):
+        h = self.make(count, step_up=shares, interleave=True, max_auction_seconds=180, min_seconds_left=15, **values)
+        for r in h.ea.rows: r['expires'] = expires
+        return h
+
+    def test_cap_is_the_share_of_the_resale_price_and_bids_start_at_the_minimum(self):
+        from fc_access.controller_v1.controller import step_up_arm
+        h = self.live(6, (0.5, 0.65, 0.8)); h.controller._acquire()
+        members = h.controller.journal.members()
+        self.assertEqual(len(members), 6)
+        for m in members:
+            self.assertEqual(m['arm'], step_up_arm(m['target']['trade_id'], (0.5, 0.65, 0.8)))
+            self.assertEqual(m['cap'], {0.5: 6000, 0.65: 7800, 0.8: 9600}[m['arm']])
+            self.assertEqual(m['resale_price'], 12000)                   # the listing price is unchanged
+        for c in h.calls('bid'):
+            self.assertEqual(c['command']['params']['amount'], c['command']['params']['minimum'])
+
+    def test_rebids_one_step_until_the_cap_then_stops(self):
+        h = self.live(1); h.controller._acquire(); row = h.ea.rows[0]
+        row.update(bid_state='outbid', current_bid=5800); h.controller.step()
+        self.assertEqual(h.calls('bid')[-1]['command']['params']['amount'], 5900)
+        n = len(h.calls('bid')); row['bid_state'] = 'outbid'; row['current_bid'] = 6000; h.controller.step()
+        self.assertEqual(len(h.calls('bid')), n, 'the next bid would exceed the cap')
+        self.assertEqual(h.metrics('PRICED_OUT')[-1]['cap'], 6000)
+        self.assertIsNone(h.controller._soonest_end(), 'a priced-out auction does not hold acquisition')
+
+    def test_never_raises_its_own_top_bid(self):
+        h = self.live(1); h.controller._acquire(); n = len(h.calls('bid'))
+        for _ in range(3): h.controller.step()
+        self.assertEqual(len(h.calls('bid')), n)
+
+    def test_entry_needs_a_low_price_at_discovery_and_right_before_the_bid(self):
+        h = self.live(1); h.ea.rows[0]['current_bid'] = 4200                  # next bid above 35% of 12000
+        h.controller._acquire(); self.assertEqual(h.calls('bid'), [])
+        h = self.live(1, (0.8,))
+        def rise(c):
+            if c['operation'] == 'status_batch': h.ea.rows[0]['current_bid'] = 4200
+        h.ea.on_request = rise; h.controller._acquire()
+        self.assertEqual(h.calls('bid'), [])
+        self.assertEqual(h.metrics('INITIAL_SKIPPED')[-1]['reason'], 'STEP_UP_ENTRY')
+
+    def test_the_profit_cap_still_bounds_the_share(self):
+        h = self.live(1, (1.0,)); h.controller._acquire()
+        self.assertEqual(h.controller.journal.members()[0]['cap'], 10750)
+
+    def test_six_auctions_a_round_and_only_those_ending_soon(self):
+        h = self.live(10); h.controller._acquire()
+        self.assertEqual(len(h.calls('bid')), 6)
+        h = self.live(2, expires=600); h.controller._acquire()
+        self.assertEqual(h.calls('bid'), [])
+        h = self.live(2, expires=30); h.controller._acquire()
+        self.assertEqual(len(h.calls('bid')), 2)
+
+    def test_quoting_stops_after_its_time_and_unquoted_cards_are_skipped(self):
+        h = self.live(2); h.ea.rows[1]['item']['definition_id'] = 124
+        h.ea.offers.append(auction(124, 12000, 1002))
+        def slow(c):
+            if c['operation'] == 'search' and c['params']['purpose'] == 'pricing': h.clock.value += 15
+        h.ea.on_request = slow; h.controller._acquire()
+        self.assertEqual(len(h.calls('bid')), 1)
+
+    def test_coins_are_reserved_up_to_the_cap(self):
+        h = self.live(3, coin_reservation=True, entry_threshold=0); h.ea.credits = 13000
+        h.controller._acquire()
+        self.assertEqual(len(h.calls('bid')), 2)                               # 2 caps of 6000 fit in 13000
+
+    def test_outcome_records_the_arm(self):
+        h = self.live(1); h.controller._acquire()
+        h.ea.rows[0].update(trade_state='closed', bid_state='outbid', current_bid=7000, expires=-1, native_is_won=False)
+        h.controller.step(); m = h.metrics('AUCTION_CLOSED')[-1]
+        self.assertEqual((m['arm'], m['cap'], m['resale_price'], m['outcome'], m['final_price']), (0.5, 6000, 12000, 'LOST', 7000))
+
+    def test_flags_and_validation(self):
+        from fc_access.controller_v1 import local_monitor as lm
+        from fc_access.controller_v1.__main__ import controller_config
+        parse = lambda *a: controller_config(lm.parser().parse_args(['launch', *a]))
+        self.assertEqual(parse().step_up, ())
+        self.assertEqual(parse('--step-up', '0.5,0.65,0.8').step_up, (0.5, 0.65, 0.8))
+        for bad in (dict(step_up=[0.5]), dict(step_up=(0,)), dict(step_up=(1.1,)), dict(step_up=(True,)), dict(step_up=(float('nan'),)),
+                    dict(step_up=(0.5,), bid_at_cap=True), dict(step_up=(0.5,), relist_only=True)):
+            with self.assertRaises(ValueError): ControllerConfig(**bad)
+
+    def test_flag_off_keeps_the_profit_cap_and_ten_auctions(self):
+        h = self.make(10); h.controller._acquire()
+        self.assertEqual(len(h.calls('bid')), 10)
+        self.assertTrue(all(m['cap'] == 10750 and 'arm' not in m for m in h.controller.journal.members()))
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

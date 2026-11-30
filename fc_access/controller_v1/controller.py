@@ -17,6 +17,7 @@ import json
 import re
 import secrets
 import time
+import zlib
 
 from fc_access.production_v1.contracts import Search, stamp, parse_response, fresh
 from fc_access.production_v1.prices import PriceService, CardKey
@@ -31,6 +32,15 @@ SAFE_ERRORS = {'ValueError','TypeError','KeyError','RuntimeError','TimeoutError'
 # Relist-only holds read coins at most this often while the collector keeps EA
 # answering: every ~30 s hold read them, ~80 of a ~700 requests/h lane (live 2026-11-28).
 HOLD_BALANCE_INTERVAL = 300.
+# Step-up test (config.step_up): an auction is entered only while its next bid is at
+# most this share of the resale price, so every cap arm starts from the same place.
+STEP_UP_ENTRY = 0.35
+# ...and a round starts no new price quote after this long: a quote costs two searches
+# (~4 s), and the auctions found end within seconds or minutes.
+STEP_UP_QUOTING = 20.
+# ...and takes at most this many: one cycle (a read, a bid on each, a readback, 2 s
+# apart) must fit well inside the ~30 s every late bid leaves on an auction's clock.
+STEP_UP_SELECT = 6
 
 
 def error_code(error):
@@ -40,6 +50,11 @@ def error_code(error):
     name=name if name in SAFE_ERRORS else 'Exception'
     text=str(error)
     return f'{name}:{text}' if re.fullmatch(r'[a-z0-9_]{1,64}',text) else name
+
+
+def step_up_arm(trade_id, shares):
+    """The cap share of this auction: fixed by its trade id, so a retry keeps it."""
+    return shares[zlib.crc32(trade_id.encode())%len(shares)]
 
 
 def identity(row):
@@ -278,19 +293,28 @@ class Controller:
             # An illegal/expensive first row must not poison its whole version.
             # Price the cheapest legal representative once. Subsequent calls use
             # completed hits and still apply candidate-specific exclusions.
+            quoting=self.clock()
             for row,minimum,rules in sorted(prepared,key=lambda v:v[1]):
                 version=row['item']['definition_id']
+                if self.config.step_up and self.clock()-quoting>STEP_UP_QUOTING:break
                 if version not in quotes:
                     quotes[version]=self.pricing.quote(row,rules,X=self.config.margin)
             for row,minimum,rules in prepared:
-                t=identity(row);quote=quotes[t['definition_id']]
-                if not quote.completed:continue
+                t=identity(row);quote=quotes.get(t['definition_id'])
+                if quote is None or not quote.completed:continue
                 quote=self.pricing.quote(row,rules,X=self.config.margin)
                 if quote.status!='COMPLETE' or not quote.completed:continue
                 if minimum is None or quote.max_affordable_bid is None or minimum>quote.max_affordable_bid or row['buy_now_price'] and minimum>=row['buy_now_price']:continue
+                cap=quote.max_affordable_bid;extra={}
+                if self.config.step_up:
+                    arm=step_up_arm(t['trade_id'],self.config.step_up)
+                    # Rounded down to a 50-coin value first: those ticks are stored.
+                    cap=min(cap,rules.floor(int(arm*quote.resale_price)//50*50) or 0)
+                    if minimum>min(cap,STEP_UP_ENTRY*quote.resale_price):continue
+                    extra=dict(arm=arm)
                 eligible.append(dict(target=t,row=row,read_id=discovery['command_id'],observed_at=at,
-                    deadline=(stamp(at)+timedelta(seconds=row['expires'])).isoformat(),minimum=minimum,
-                    cap=quote.max_affordable_bid,resale_price=quote.resale_price,quote=asdict(quote)))
+                    deadline=(stamp(at)+timedelta(seconds=row['expires'])).isoformat(),minimum=minimum,**extra,
+                    cap=cap,resale_price=quote.resale_price,quote=asdict(quote)))
                 if t['trade_id'] in retries:eligible[-1]['retry_of']=retries[t['trade_id']]
             n_eligible=len(eligible)
             if eligible:
@@ -338,7 +362,7 @@ class Controller:
                     spendable-=candidate['cap']
                 c=deepcopy(candidate);c.update(selection_age=age,selection_remaining=remaining)
                 selected.append(c)
-                if len(selected)>=min(10,50-known,watch_slots):break
+                if len(selected)>=min(STEP_UP_SELECT if self.config.step_up else 10,50-known,watch_slots):break
             n_selected=len(selected)
             if selected:
                 refreshed=self._refresh_selection(bid,selected)
@@ -463,6 +487,8 @@ class Controller:
             minimum=self._minimum(row,rules)
             if row['trade_state']!='active' or row['bid_state'] not in {'none','outbid'} or row['item']['untradeable'] is not False or remaining<=self.config.min_seconds_left or minimum is None or minimum>old['cap'] or row['buy_now_price'] and minimum>=row['buy_now_price']:
                 self.journal.metric(bid,'INITIAL_SKIPPED',target=old['target'],reason='PRE_BURST_NOT_ELIGIBLE');continue
+            if 'arm' in old and minimum>STEP_UP_ENTRY*old['resale_price']:
+                self.journal.metric(bid,'INITIAL_SKIPPED',target=old['target'],reason='STEP_UP_ENTRY');continue
             candidate=deepcopy(old)
             candidate.update(row=row,read_id=status['command_id'],observed_at=status['network_at'],minimum=minimum,
                 deadline=(stamp(status['network_at'])+timedelta(seconds=row['expires'])).isoformat(),
@@ -643,6 +669,7 @@ class Controller:
             "SELECT body,state FROM c4_attempts WHERE json_extract(body,'$.params.target.trade_id')=?",(trade,))]
         accepted=[a for a,s in bids if s=='ACKNOWLEDGED']
         self.journal.metric(bid,'AUCTION_CLOSED',target=member['target'],outcome=outcome,cap=member.get('cap'),
+            arm=member.get('arm'),resale_price=member.get('resale_price'),
             final_price=row.get('current_bid'),above_cap=(row.get('current_bid') or 0)>(member.get('cap') or 0),
             our_last_bid=max(accepted) if accepted else None,bids=len(bids),
             unconfirmed=sum(1 for _,s in bids if s=='UNKNOWN'),
