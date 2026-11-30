@@ -46,6 +46,28 @@ class ControllerContracts(unittest.TestCase):
             store.enqueue(s['command'],peer);self.assertEqual(store.claim(peer),s['command']);store.finish(peer,s['command']['id'],s['response'])
         return store,peer,group
 
+    def test_queue_and_diagnostic_lookups_use_an_index_on_new_and_existing_databases(self):
+        # Live 2026-11-30: with 205k commands these scanned the whole table on every poll.
+        import tempfile
+        from pathlib import Path
+        lookups=("SELECT 1 FROM c4_commands WHERE state='CLAIMED'",
+                 "SELECT id,body FROM c4_commands WHERE state='WAITING' ORDER BY rowid LIMIT 1",
+                 "SELECT coalesce(sum(json_array_length(body)),0) FROM c4_diagnostics WHERE command_id='x'")
+        def plans(store):return [store.db.execute('EXPLAIN QUERY PLAN '+q).fetchall()[-1][3] for q in lookups]
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/'index.sqlite'
+            store=ControllerStore(path)
+            self.assertTrue(all('SCAN' not in p and 'USING' in p for p in plans(store)),plans(store))
+            for i in ('c4_commands_waiting','c4_commands_claimed','c4_diagnostics_command'):store.db.execute('DROP INDEX '+i)
+            store.db.execute("INSERT INTO c4_commands VALUES ('a','{}','WAITING',NULL)")
+            store.db.execute("INSERT INTO c4_commands VALUES ('b','{}','DONE','{}')");store.db.commit()
+            self.assertTrue(any('SCAN' in p for p in plans(store)),'the old database scans')
+            store.close()
+            store=ControllerStore(path)  # opening an existing database adds them, and keeps its rows
+            self.assertTrue(all('SCAN' not in p and 'USING' in p for p in plans(store)),plans(store))
+            self.assertEqual(store.db.execute('SELECT id,state FROM c4_commands ORDER BY id').fetchall(),[('a','UNKNOWN'),('b','DONE')])
+            store.close();ControllerStore(path).close()  # opening again is harmless
+
     def inventory(self,peer,now):
         c=dict(schema=2,id=hexid(901),operation='transfer_list',params={},**deepcopy(peer))
         v=dict(schema=2,command_id=c['id'],operation=c['operation'],**deepcopy(peer),

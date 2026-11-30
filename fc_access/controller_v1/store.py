@@ -41,6 +41,13 @@ class ControllerStore:
           CREATE TABLE IF NOT EXISTS c4_tombstones(action TEXT PRIMARY KEY, command_id TEXT UNIQUE NOT NULL);
           CREATE TABLE IF NOT EXISTS c4_diagnostics(seq INTEGER PRIMARY KEY,
             command_id TEXT NOT NULL REFERENCES c4_commands(id), at TEXT NOT NULL, body TEXT NOT NULL);
+          -- Every extension poll looks up the waiting and the claimed command and every
+          -- diagnostic its command's records. Without an index each read the whole table
+          -- (live 2026-11-30, 205k commands: 0.9 s and 0.6 s each; requests slowed from
+          -- 2.2 s apart to 5.1 s as it grew). The queue lookups want only those states.
+          CREATE INDEX IF NOT EXISTS c4_commands_waiting ON c4_commands(state) WHERE state='WAITING';
+          CREATE INDEX IF NOT EXISTS c4_commands_claimed ON c4_commands(state) WHERE state='CLAIMED';
+          CREATE INDEX IF NOT EXISTS c4_diagnostics_command ON c4_diagnostics(command_id);
           CREATE TRIGGER IF NOT EXISTS c4_diagnostic_no_update BEFORE UPDATE ON c4_diagnostics
             BEGIN SELECT RAISE(ABORT,'immutable_diagnostic'); END;
           CREATE TRIGGER IF NOT EXISTS c4_diagnostic_no_delete BEFORE DELETE ON c4_diagnostics
