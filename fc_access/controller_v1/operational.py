@@ -369,6 +369,7 @@ def main(argv=None):
     parser.add_argument('--card-relist',action='store_true',help='relist expired cards one by one instead of relist all')
     parser.add_argument('--relist-only',action='store_true',help='no acquisition (no discovery or bids); keep market scans')
     parser.add_argument('--collect',action='store_true',help='full market data collection in holds (no budget)')
+    parser.add_argument('--watch-final',action='store_true',help='read-only last-minute watch of low-bid auctions (with --relist-only --collect)')
     a=parser.parse_args(argv);token(a.generation)
     try:
         if a.action=='health':print(json.dumps(health(a.runtime_dir,a.task_key,a.generation),allow_nan=False));return 0

@@ -40,6 +40,17 @@ WAR_RECHECK = 60.0
 # listings (live 2026-11-28). Reads up to 223 s after an end still gave its final state.
 READ_HOLD = 30.0
 BATCH = 10
+# Last-minute watch (config.watch_final, read-only): discovery auctions whose bid is
+# below WATCH_BID of the card's newest ladder low and which end within WATCH_SECONDS
+# are read again and again, up to BATCH at once, until they close (at most WATCH_KEEP
+# seconds each), to see when rivals bid and when they stop.
+WATCH_BID = 0.35
+WATCH_SECONDS = 150.0
+WATCH_KEEP = 900.0
+# Every third request serves the other streams, and a ladder (several searches, a
+# hole of ~30 s in the watch) runs at most this often while auctions are watched.
+WATCH_RUN = 2
+WATCH_LADDER = 300.0
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS ladder_v1(definition_id INTEGER NOT NULL, at REAL NOT NULL, page_low INTEGER,
@@ -52,6 +63,11 @@ CREATE TABLE IF NOT EXISTS followed_v1(trade_id TEXT PRIMARY KEY, item_id TEXT N
     status TEXT NOT NULL, final_state TEXT, final_bid INTEGER, checked_at REAL, checks INTEGER NOT NULL DEFAULT 0,
     single INTEGER NOT NULL DEFAULT 0, error TEXT);
 CREATE INDEX IF NOT EXISTS followed_v1_due ON followed_v1(status, expires_at);
+CREATE TABLE IF NOT EXISTS watched_v1(trade_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, definition_id INTEGER NOT NULL,
+    start_at REAL NOT NULL, first_bid INTEGER, low INTEGER NOT NULL, starting_bid INTEGER, buy_now INTEGER, outcome TEXT);
+CREATE TABLE IF NOT EXISTS watch_v1(trade_id TEXT NOT NULL, at REAL NOT NULL, expires INTEGER, current_bid INTEGER,
+    bid_state TEXT, trade_state TEXT);
+CREATE INDEX IF NOT EXISTS watch_v1_trade ON watch_v1(trade_id, at);
 CREATE TABLE IF NOT EXISTS universe_v1(definition_id INTEGER PRIMARY KEY, first_seen REAL NOT NULL,
     last_seen REAL NOT NULL, seen INTEGER NOT NULL);
 '''
@@ -97,6 +113,9 @@ class Collector:
         self.urgent = set()
         # When EA last answered one of the collector's requests (monotonic clock).
         self.answered_at = None
+        # Last-minute watch: trade -> [item, card, start, estimated end], the run of
+        # watch reads since another stream was served, and when a ladder last ran.
+        self.watching, self.watch_run, self.last_ladder = {}, 0, float('-inf')
 
     # -- helpers -------------------------------------------------------------
     def now(self):
@@ -212,6 +231,60 @@ class Collector:
                     left = r.get('expires') if (r.get('expires') or 0) > 0 else 15
                     self.db.execute('UPDATE followed_v1 SET expires_at=?,checked_at=?,checks=checks+1 WHERE trade_id=?',
                                     (now+max(left, WAR_RECHECK), now, t))
+        return True
+
+    def watch_fill(self, now):
+        """Add discovery auctions that end soon with a low bid, up to BATCH watched."""
+        room = BATCH-len(self.watching)
+        if room <= 0: return
+        for t, i, d, e, bid, start, bn in self.db.execute('''SELECT trade_id,item_id,definition_id,expires_at,current_bid,
+                starting_bid,buy_now FROM followed_v1 WHERE status='open' AND source='discovery' AND expires_at>? AND expires_at<=?
+                AND trade_id NOT IN (SELECT trade_id FROM watched_v1) ORDER BY expires_at LIMIT 60''',
+                (now, now+WATCH_SECONDS)).fetchall():
+            low = self.db.execute('SELECT COALESCE(settled_low,true_low) FROM ladder_v1 WHERE definition_id=? AND at>=? '
+                                  'AND COALESCE(settled_low,true_low) IS NOT NULL ORDER BY at DESC LIMIT 1', (d, now-86400)).fetchone()
+            if not low or (bid or start or 0) >= WATCH_BID*low[0]: continue
+            with self.db:
+                self.db.execute('INSERT INTO watched_v1 VALUES(?,?,?,?,?,?,?,?,NULL)', (t, i, d, now, bid, low[0], start, bn))
+            self.watching[t] = [i, d, now, e]
+            room -= 1
+            if room == 0: break
+
+    def watch_end(self, trade_id, outcome):
+        self.watching.pop(trade_id, None)
+        with self.db: self.db.execute('UPDATE watched_v1 SET outcome=? WHERE trade_id=?', (outcome, trade_id))
+        self.count('watch_ended')
+
+    def watch_step(self):
+        """One status read of the watched auctions. True if it read. Never a bid or a search."""
+        now = self.now()
+        for t, w in list(self.watching.items()):
+            if now-w[2] > WATCH_KEEP: self.watch_end(t, 'timeout')
+        self.watch_fill(now)
+        if not self.watching: return False
+        targets = [dict(trade_id=t, item_id=w[0], definition_id=w[1]) for t, w in self.watching.items()]
+        self.c.store.require_supervision()
+        self.count('watch_reads')
+        try:
+            v = self.c.adapter.status_batch(self.c.ids(), targets); ok = v['success']
+        except Exception as error:
+            if type(error).__name__ == 'SupervisionLost': raise
+            v, ok = None, False
+        if not ok:
+            # One trade the page no longer knows fails the batch: stop watching them all.
+            for t in list(self.watching): self.watch_end(t, 'unreadable')
+            return True
+        self.answered_at = self.c.clock()
+        now = self.now(); seen = {r['trade_id']: r for r in v['auctions']}
+        for t in list(self.watching):
+            r = seen.get(t)
+            if r is None:
+                self.watch_end(t, 'missing'); continue
+            with self.db:
+                self.db.execute('INSERT INTO watch_v1 VALUES(?,?,?,?,?,?)', (t, now, r.get('expires'), r.get('current_bid'),
+                                                                              r.get('bid_state'), r['trade_state']))
+            if r['trade_state'] != 'active': self.watch_end(t, r['trade_state'])
+            else: self.watching[t][3] = now+(r.get('expires') or 0)
         return True
 
     def discovery(self):
@@ -361,23 +434,32 @@ class Collector:
         try:
             while self.c.clock() < until:
                 self.c.store.require_supervision()
+                watch = self.c.config.watch_final
+                if watch:
+                    if self.watch_run < WATCH_RUN and self.watch_step():
+                        self.watch_run += 1; continue
+                    self.watch_run = 0
+                ladders = not watch or not self.watching or self.c.clock()-self.last_ladder >= WATCH_LADDER
                 # Order: listings that just ended (their final read), discovery when
                 # due, ladders of cards with live discovery follows, bidding wars
                 # due a read, then the other ladders.
                 if self.follow_due(first=True): continue
                 if not searches:
                     if self.follow_due(first=False): continue
+                    if watch and self.watch_step(): continue
                     break
                 if self.c.clock() >= self.next_discovery:
                     self.discovery(); continue
                 if queue is None: queue = self.targets()
-                if queue and queue[0][0] in self.urgent:
+                if queue and queue[0][0] in self.urgent and ladders:
                     d, kind, src = queue.pop(0)
-                    self.ladder(d, src); continue
+                    self.last_ladder = self.c.clock(); self.ladder(d, src); continue
                 if self.follow_due(first=False): continue
-                if not queue: break
+                if not queue or not ladders:
+                    if watch and self.watch_step(): continue
+                    break
                 d, kind, src = queue.pop(0)
-                self.ladder(d, src)
+                self.last_ladder = self.c.clock(); self.ladder(d, src)
         except ValueError as e:
             if type(e).__name__ == 'SupervisionLost': raise
             if str(e) == 'service_failed':

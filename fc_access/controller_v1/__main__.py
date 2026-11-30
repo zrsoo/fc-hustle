@@ -41,7 +41,8 @@ def controller_config(a):
                    discovery_pages=int(getattr(a,'discovery_pages',1) or 1),
                    card_relist=bool(getattr(a,'card_relist',False)),
                    relist_only=bool(getattr(a,'relist_only',False)),
-                   collect=bool(getattr(a,'collect',False)))
+                   collect=bool(getattr(a,'collect',False)),
+                   watch_final=bool(getattr(a,'watch_final',False)))
     return replace(config,entry_threshold=0) if config.coin_reservation else config
 
 

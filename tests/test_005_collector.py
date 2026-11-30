@@ -486,5 +486,89 @@ class Collect(unittest.TestCase):
         h = Harness(path, 3); self.addCleanup(h.close)
         self.assertIsNone(h.controller.collector)
 
+    # -- last-minute watch ----------------------------------------------------
+    def watched(self, ends=(60,), bids=None, low=10000, **values):
+        """A collector whose only follows are discovery auctions ending in ``ends`` seconds
+        with ``bids`` (default 700), on card 456 (ladder low ``low``; None: no ladder).
+        Returns it, the reads it makes and the auctions EA shows (mutable)."""
+        h, m = self.make(watch_final=True, **values); self.collect(h); self.collect(h)
+        c = h.controller.collector; now = c.now()
+        bids = bids or [700]*len(ends); auctions = {}
+        with m.db:
+            m.db.execute("UPDATE followed_v1 SET status='expired'")
+            if low: m.db.execute('INSERT INTO ladder_v1(definition_id,at,true_low,settled_low,steps,searches) VALUES(456,?,?,?,0,2)', (now, low, low))
+            for k, (e, b) in enumerate(zip(ends, bids)):
+                m.db.execute("""INSERT INTO followed_v1(trade_id,item_id,definition_id,source,seen_at,expires_at,starting_bid,buy_now,
+                    current_bid,status) VALUES(?,?,456,'discovery',?,?,500,12000,?,'open')""", (f't{k}', f'i{k}', now-60, now+e, b))
+                auctions[f't{k}'] = dict(trade_id=f't{k}', trade_state='active', current_bid=b, expires=e, bid_state='none')
+        reads, others = [], []
+        def status_batch(ids, targets):
+            reads.append([t['trade_id'] for t in targets]); h.clock.value += 5  # a read takes about 5 s
+            return dict(success=True, auctions=[dict(auctions[t['trade_id']]) for t in targets if t['trade_id'] in auctions])
+        c.c.adapter.status_batch = status_batch
+        c.next_discovery = c.c.clock()+1e6
+        c.ladder = lambda d, src: others.append(('ladder', d))
+        return h, m, c, reads, auctions, others
+
+    def test_the_watch_is_off_by_default_and_only_runs_beside_scan_only_collection(self):
+        self.assertFalse(ControllerConfig().watch_final)
+        for bad in (dict(watch_final=True), dict(watch_final=True, relist_only=True), dict(watch_final=True, collect=True),
+                    dict(watch_final=1, relist_only=True, collect=True)):
+            with self.assertRaises(ValueError): ControllerConfig(**bad)
+        ControllerConfig(watch_final=True, relist_only=True, collect=True)
+        h, m = self.make(); self.collect(h); self.collect(h)
+        self.assertEqual(self.rows(m, 'SELECT count(*) FROM watched_v1'), [(0,)])
+
+    def test_an_ending_low_bid_auction_is_read_until_it_closes_without_any_bid(self):
+        h, m, c, reads, au, _ = self.watched()
+        for bid, left in ((700, 40), (750, 20), (800, 5)):
+            au['t0'].update(current_bid=bid, expires=left); self.assertTrue(c.watch_step())
+        au['t0'].update(trade_state='closed', expires=-1, current_bid=1100); self.assertTrue(c.watch_step())
+        self.assertFalse(c.watch_step(), 'closed: no more reads')
+        self.assertEqual(self.rows(m, 'SELECT current_bid,expires FROM watch_v1 ORDER BY at'), [(700, 40), (750, 20), (800, 5), (1100, -1)])
+        self.assertEqual(self.rows(m, 'SELECT first_bid,low,outcome FROM watched_v1'), [(700, 10000, 'closed')])
+        self.assertEqual(h.calls('bid'), [])
+
+    def test_only_low_bids_ending_soon_on_cards_with_a_ladder_are_watched(self):
+        h, m, c, reads, au, _ = self.watched(ends=(60, 60, 400, 60), bids=[700, 3500, 700, 3499])
+        self.assertTrue(c.watch_step())
+        self.assertEqual(sorted(reads[0]), ['t0', 't3'], 'a bid of 3500 is 35% of the low, and t2 ends too late')
+        h, m, c, reads, au, _ = self.watched(low=None)
+        self.assertFalse(c.watch_step(), 'no ladder low to compare the bid with'); self.assertEqual(reads, [])
+
+    def test_at_most_ten_auctions_are_watched_at_once_and_an_ended_one_frees_its_place(self):
+        h, m, c, reads, au, _ = self.watched(ends=tuple(range(20, 34)))
+        self.assertTrue(c.watch_step()); self.assertEqual(len(reads[0]), 10)
+        au['t0'].update(trade_state='expired', expires=-1); self.assertTrue(c.watch_step())
+        self.assertTrue(c.watch_step()); self.assertEqual(len(reads[-1]), 10); self.assertNotIn('t0', reads[-1])
+        self.assertNotIn('t0', c.watching); self.assertLessEqual(len(c.watching), 10)
+
+    def test_a_failing_read_stops_watching_and_an_absent_auction_is_dropped(self):
+        h, m, c, reads, au, _ = self.watched(ends=(60, 70))
+        del au['t1']; self.assertTrue(c.watch_step())
+        self.assertEqual(self.rows(m, "SELECT trade_id,outcome FROM watched_v1 WHERE outcome IS NOT NULL"), [('t1', 'missing')])
+        def boom(ids, targets): raise ValueError('x')
+        c.c.adapter.status_batch = boom
+        self.assertTrue(c.watch_step()); self.assertEqual(c.watching, {})
+        self.assertEqual(dict(self.rows(m, 'SELECT trade_id,outcome FROM watched_v1'))['t0'], 'unreadable')
+        self.assertFalse(c.watch_step(), 'not tried again')
+
+    def test_watching_gives_way_to_other_streams_every_third_request_and_limits_ladders(self):
+        h, m, c, reads, au, others = self.watched(ends=(400,), bids=[700])
+        # Keep it watchable: it was added while ending soon, and its end keeps being pushed back.
+        with m.db: m.db.execute("UPDATE followed_v1 SET expires_at=? WHERE trade_id='t0'", (c.now()+60,))
+        au['t0'].update(expires=60); c.targets = lambda: [(456, 'ladder', 'index')]; c.urgent = {456}; c.last_ladder = float('-inf'); c.watch_step()
+        c.run(None, h.clock.clock()+20)
+        self.assertEqual(others, [('ladder', 456)], 'the first ladder may run')
+        others.clear(); c.run(None, h.clock.clock()+20)
+        self.assertEqual(others, [], 'no ladder within WATCH_LADDER while auctions are watched')
+        c.last_ladder -= col.WATCH_LADDER; c.run(None, h.clock.clock()+20)
+        self.assertEqual(others, [('ladder', 456)])
+
+    def test_watching_never_searches_or_bids(self):
+        h, m, c, reads, au, _ = self.watched()
+        c.search = lambda q: self.fail('the watch may not search')
+        self.assertTrue(c.watch_step()); self.assertEqual(h.calls('bid'), [])
+
 
 if __name__ == '__main__': unittest.main(verbosity=2)
