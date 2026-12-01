@@ -25,3 +25,10 @@ Read after 30 opening bids, with at least 8 in each of A+B and C+D:
 Fisher uses bids as independent, which waves break: also compare within rounds, and state that the p-value is optimistic.
 
 Data window: only bids sent by the run launched at 02:28 on Dec 1 (generation 3136f51c or an automatic restart of it) count. The 12 bids before it are not randomised and are *not* part of the test: <60 s 0 accepted / 10 denied, 60-180 s 2 accepted / 0 denied (the wave ended in between, so this is only a hint). Those two accepted bids were also the first accepted on Dec 1.
+
+### Cycle 1, first read (03:22, 44 opening bids: 18 near <180 s, 26 at 180-600 s; D, 600-1200 s, never shown by the search)
+
+- Near: 12 accepted, 6 denied (33% denied). Later: 22 accepted, 4 denied (15%). Difference 18 points, below the 30 the rule asked for. Fisher p = 0.27 on all bids (optimistic, waves). Within the 5 rounds holding both: near 2 of 8 denied, later 2 of 20 (p = 0.55).
+- Result by the rule: **no conclusion**. Neither the early-entry rule nor the wave rule (90%) is met. Continue the same test to 100 opening bids, then stop asking. No parameter changed.
+- The 10 denials sit in 5 of the 10 rounds that bid: 3 rounds were denied entirely (2 of 2, 2 of 2, 2 of 2), and 2 mixed (1 accepted and 3 denied at 03:15; 5 and 1 at 03:16). So it is partly waves and partly single denials. A round with no denial followed within minutes three times (00:41 to 00:45, 00:58 to 01:01, 01:16 to 01:17, UTC).
+- Observed, untested: 25 auctions closed, 1 won (65% arm, 51% of the low, 3,300, listed), losses end at 91-92% of the low. Long wars hold up new rounds, so throughput is well under one round per two minutes.
