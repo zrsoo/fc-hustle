@@ -983,6 +983,7 @@ class Controller:
         """Interleave hand-off check: the acquisition hold that would apply now, or None."""
         now=self.clock()
         if self.config.relist_only:return 'RELIST_ONLY'
+        if self.monitor and not self.monitor.recipe['trading']:return 'DRAIN'
         if now<self.search_hold_until:return 'SEARCH_THROTTLED'
         if now<self.denial_hold_until:return 'DENIAL_BURST'
         if self.config.search_budget and self.searches_last_hour()>=self.config.search_budget:return 'SEARCH_BUDGET'
@@ -1012,6 +1013,9 @@ class Controller:
         the hourly search budget. Members keep being managed meanwhile."""
         j=self.journal;bid=j.state()['batch_id'];now=self.clock()
         reasons=[('RELIST_ONLY',30.)] if self.config.relist_only else []
+        if self.monitor:
+            self.monitor.load_recipe()
+            if not self.monitor.recipe['trading']:reasons.append(('DRAIN',30.))
         if now<self.search_hold_until:reasons.append(('SEARCH_THROTTLED',self.search_hold_until-now))
         if now<self.denial_hold_until:reasons.append(('DENIAL_BURST',self.denial_hold_until-now))
         if self.config.search_budget and self.searches_last_hour()>=self.config.search_budget:reasons.append(('SEARCH_BUDGET',60.))

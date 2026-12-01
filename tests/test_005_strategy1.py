@@ -1225,4 +1225,28 @@ class WalkLow(Base):
         with self.assertRaises(ValueError): ControllerConfig(walk_low=1)
 
 
+class Drain(Modes):
+    """The recipe's 'trading': false stops new opening bids but answers live auctions (used before a restart)."""
+    def test_a_drained_bot_opens_nothing_new(self):
+        h, m = self.live(); c = h.controller; c.monitor.recipe['trading'] = False; c.low_credit_maintenance = h.clock.clock()
+        self.assertTrue(c._acquisition_hold()); self.assertEqual(h.calls('bid'), [])
+        self.assertEqual(h.metrics('ACQUISITION_HOLD')[-1]['reason'], 'DRAIN')
+
+    def test_a_drained_bot_still_answers_its_live_auctions(self):
+        h, m = self.live(1); c = h.controller; c._acquire(); c.monitor.recipe['trading'] = False
+        h.ea.rows[0].update(bid_state='outbid', current_bid=1000, expires=20); c.step()
+        self.assertEqual(h.calls('bid')[-1]['command']['params']['amount'], 1100)
+
+    def test_a_recipe_file_drains_at_runtime(self):
+        h, m = self.live(); f = self.path/'recipe.json'; h.config = replace(h.config, recipe=str(f)); h.controller.config = h.config
+        h.controller.low_credit_maintenance = h.clock.clock()
+        f.write_text('{"trading": false}')
+        self.assertTrue(h.controller._acquisition_hold()); self.assertFalse(h.controller.monitor.recipe['trading'])
+        f.write_text('{"trading": "no"}')
+        h.controller.monitor.load_recipe(); self.assertFalse(h.controller.monitor.recipe['trading'], 'a bad recipe changes nothing')
+
+    def test_without_modes_nothing_drains(self):
+        self.assertIsNone(self.make(3, step_up=(0.5,)).controller.monitor)
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

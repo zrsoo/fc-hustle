@@ -12,7 +12,9 @@ import secrets
 
 from .collector import WATCH_LADDER, WATCH_RUN, Collector
 
-DEFAULT = dict(searches_per_hour=100, holdout=True, watch=True, follow=True, ladder=True, discovery_interval=120)
+# 'trading': false in the recipe drains the bot: no new opening bids, live auctions are still
+# answered to the end. Used before every restart: a restart takes ~80 s and loses them.
+DEFAULT = dict(searches_per_hour=100, holdout=True, watch=True, follow=True, ladder=True, discovery_interval=120, trading=True)
 # Monitoring leaves this many of the hour's search budget to trading.
 TRADING_SEARCHES = 80
 # A ladder is several searches in a row: it starts only with room for this many.
@@ -28,7 +30,7 @@ def parse_recipe(text):
     value = json.loads(text)
     if type(value) is not dict or set(value) - set(DEFAULT): raise ValueError('invalid_recipe')
     out = {**DEFAULT, **value}
-    for key in ('holdout', 'watch', 'follow', 'ladder'):
+    for key in ('holdout', 'watch', 'follow', 'ladder', 'trading'):
         if type(out[key]) is not bool: raise ValueError('invalid_recipe')
     for key, low, high in (('searches_per_hour', 0, 1000), ('discovery_interval', 30, 86400)):
         if type(out[key]) is not int or not low <= out[key] <= high: raise ValueError('invalid_recipe')
