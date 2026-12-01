@@ -258,3 +258,5 @@ Cycle 7, benchmark written 23:05 before any of its data: of 1,019 control auctio
 
 - The safety stops of cycles 6 and 7 may be acted on without asking (a restart with a setting changed, no code): cycle 6's short rounds off after two late losses in one half hour; a way of raising in cycle 7 off if negative after 20 closed. Reported afterwards. Nothing else changes in the running version.
 - When the barebones version is built at the next bid ban, it takes the best settings the cycles indicate at that moment (with the numbers and sample sizes behind each stated), instead of copying the current ones.
+
+Bid refusals, 01:08: the 00:54 try was refused (512) with all requests in 24 h under their old peak (24,240 at 00:38, 23,494 at 01:08, old unrefused peak 24,179). The first evidence against the all-requests explanation, one try; the rest follow. The refusal codes come almost evenly (521 9, 512 9, 426 9, 429 7, one of the 429s the lone one at 12:10 on Dec 1), so the code says nothing about the cause.
