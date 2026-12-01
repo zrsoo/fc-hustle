@@ -127,3 +127,10 @@ By half hour, control group finals (quoted low): 05:00 7% below half (n 73), 05:
 ### Cycle 5 started 08:55
 
 Launch arms 0.65 and 0.90 of the walked low (`--step-up 0.65,0.9`), nothing else changed. The cap is min(profit cap, arm x walked low), so the 90% arm is capped by 0.95 x low - 200 as well. Bot relaunched through the drain. Auctions and cycle 2 statistics before this launch used 50/65/80 arms: cycle 2 is read over all of them, cycle 5 only over this launch (and its automatic restarts). The guard of cycle 5 applies (stop the 90% arm if its first 10 wins average a loss).
+
+### Side question, read (10:24, 118 matched follows ended; needed 100)
+
+- 28% below half the ladder low (33 of 118). By the rule (>= 20%) this is "our pipeline; look for the difference before any more live rounds". I looked.
+- The difference is the time left when first seen, not the pipeline. On the same filter (price below 18% of the ladder low, same lows): control auctions first seen with 60 to 340 s left: 32% below half (36 of 113); first seen with more than 340 s left: 10% (278). The follows: 28% (118) and 9% (433). Baseline (Nov 28 to 30, 60-340 s): 31% (n = 1,085). So the cheap endings are not missing tonight: the matched share is the same as in the baseline in both groups.
+- My puzzle came from comparing unmatched sets: the earlier control totals (7 to 17%) are dominated by auctions first seen with 10 to 20 minutes left, which end cheap in 9 to 10% of cases. By half hour the two groups also move together (09:30 60% and 44%, 05:00 0% and 17%, small n).
+- The rule's two outcomes did not include this one. It is the writer's fault for not matching the two sets. Recorded: neither (a) nor (b).
