@@ -169,3 +169,8 @@ Read when each setting has 3 hours of trading time and 30 accepted opening bids.
 - Drop it if late losses rise by more than 3 points, or opened auctions rise by less than 10%.
 - Otherwise: keep alternating up to 6 hours each, then decide on the point estimates and say so.
 Guard: stop at once if two auctions are lost at or below cap in one on half hour for lateness.
+
+### Cycle 6, treatment fixed 15:56 (before any reading; the 15:34 to 15:56 data are dropped)
+
+The first version waited for every live, not-priced-out auction to have more than 26 s left, counting the ones we were already winning. With 3 or more wars at once that almost never held (20 waits from 15:46 to 15:53: soonest end 3.8 to 22.5 s, median 8.8), so after three short rounds none ran. A bid we hold needs no answer until a rival bids, and that puts the clock back to about 30 s; only auctions where we are outbid need one now. The rule becomes: a short round may run when the soonest auction on which we are outbid (and not priced out) has more than 26 s left, or there is none; the rest of the conditions are unchanged. Worst case: a rival bids at the last second while the 16 s round runs; the auction still has about 14 s left for the answer.
+Data window for cycle 6: from the relaunch that carries this fix (launch note "cycle 6b"), not from 15:34.
