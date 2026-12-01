@@ -94,6 +94,8 @@ class Controller:
         # Full market data collection (config.collect): read-only streams in holds.
         from .collector import Collector
         self.collector=Collector(self) if self.config.collect and market is not None else None
+        from .holdout import Holdout
+        self.holdout=Holdout(self) if self.config.holdout and market is not None else None
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
         self.lock=store.controller_lock
         if not self.lock.acquire(blocking=False):raise RuntimeError('controller_step_already_running')
@@ -352,7 +354,7 @@ class Controller:
             self.store.admit_batch(bid,balance_read_id=balance_id,inventory_command=ic,
                                    inventory_response=inventory,threshold=self.config.entry_threshold)
             with self.store.lock,self.store.db:self.store.db.execute('UPDATE c4_inventory SET valid=1 WHERE singleton=1')
-            selected=[]
+            selected=[];no_coins=[]
             if self.config.step_up:
                 # Ledger cycle 1: which auctions a round bids on must not depend on their
                 # time left, or a denial wave would look like an effect of it.
@@ -365,12 +367,21 @@ class Controller:
                 if candidate['target']['item_id'] in physical|pending:continue
                 if spendable is not None:
                     if candidate['cap']>spendable:
+                        no_coins.append(candidate)
                         coin_skips+=1;min_skipped=candidate['cap'] if min_skipped is None else min(min_skipped,candidate['cap']);continue
                     spendable-=candidate['cap']
                 c=deepcopy(candidate);c.update(selection_age=age,selection_remaining=remaining)
                 selected.append(c)
                 if len(selected)>=min(STEP_UP_SELECT if self.config.step_up else 10,50-known,watch_slots):break
             n_selected=len(selected)
+            if self.holdout:
+                # The rest of this round's random order, and what coins did not allow.
+                taken={c['target']['trade_id'] for c in selected}
+                short={c['target']['trade_id'] for c in no_coins}
+                rest=[c for c in eligible if c['target']['trade_id'] not in taken and c['target']['item_id'] not in physical|pending
+                      and c['row']['expires']-(self.now()-stamp(at)).total_seconds()>self.config.min_seconds_left]
+                self.holdout.add(bid,'holdout',[c for c in rest if c['target']['trade_id'] not in short])
+                self.holdout.add(bid,'coins',[c for c in rest if c['target']['trade_id'] in short])
             if selected:
                 refreshed=self._refresh_selection(bid,selected)
                 if refreshed is None:
@@ -392,6 +403,7 @@ class Controller:
                     submitted.append(result);attempted+=1
                     state=self.store.db.execute('SELECT state FROM c4_attempts WHERE id=?',(result[1],)).fetchone()
                     denied+=bool(state) and state[0]=='DENIED'
+                    if self.holdout and state and state[0]=='DENIED':self.holdout.add(bid,'denied',[c])
                     accepted+=bool(state) and state[0]=='ACKNOWLEDGED'
                     if attempted==2 and denied==2 and self.config.denial_pause>0:
                         # A 461 burst denies whole batches and clears within minutes:
@@ -962,7 +974,9 @@ class Controller:
             self.collector.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'})
         elif reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'}:self._collect_market(bid,end-3)
         while self.clock()<end:
-            self.store.require_supervision();self.sleep(min(1,max(0,end-self.clock())))
+            self.store.require_supervision()
+            if self.holdout and self.clock()<end-3 and self.holdout.step():continue
+            self.sleep(min(1,max(0,end-self.clock())))
         # The read stays whenever the collector got no answer this hold: the
         # watchdog needs a fresh EA answer (90 s), e.g. while searches are blocked.
         answered=self.collector.answered_at if self.collector is not None else None
@@ -1101,6 +1115,8 @@ class Controller:
                             actions.append((deadline,m,row,status['command_id']))
                         else:self._hold(bid,m['target'],'HIGHEST_OR_NOT_ACTIONABLE',bid_state=row['bid_state'],trade_state=row['trade_state'])
                 submitted=[]
+                # A quiet cycle (nothing to answer) has room for one control-group read.
+                if self.holdout and not actions:self.holdout.step()
                 for _,m,row,read_id in sorted(actions,key=lambda a:(a[0],a[1]['target']['trade_id'])):
                     # Members can come from different batches once an unresolved
                     # win or unmapped auction outlives its batch; each keeps its own.

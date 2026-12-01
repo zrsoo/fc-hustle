@@ -39,3 +39,17 @@ Data window: only bids sent by the run launched at 02:28 on Dec 1 (generation 31
 - Consequence: the caps (50/65/80% of the quote) are larger shares of the true low than labelled, and finals at "92% of the low" may be higher shares of the true low. The watch analysis used ladder lows and is not affected. Cycle 1 (denials by time left) is not affected.
 - The won card, checked with an ad hoc ladder at 04:31 (searches only, own listing excluded): page low 6,800, true low 6,500, nothing at or below 6,400. 19 listings at or below 6,900 sit ahead of our 7,000 ask. Profit if sold at the true low after tax: 2,875; at the ask: 3,350 (not a realistic sale price with 19 cheaper listings).
 - Cycle 2 candidate: price from a walk (or at least the second page when it is full, then one more capped search) instead of the two-search quote.
+
+## Cycle 2 (runs alongside cycle 1, adds no bidding change): does taking part change how an auction ends?
+
+Why now (04:45): 33 auctions we bid on have closed, none at or below half the quoted low (the one win closed at 51%), and the 32 losses all ended at 81% or more. In the offline data, 1,635 untouched comparable auctions (Nov 29 and 30, 02:00-05:00, band 1000:11000, 60-600 s left, bid <= 35% of the ladder low) ended below half the low 26% of the time (median 87%). Below-half finals by 33 trials at 26% are expected 8.6; this is not evidence yet, because the entry times, the date and the low's definition differ, and most of tonight's auctions come from a handful of rounds. Binomial chance of 0 in 33 at 26% would be about 5e-5; it is *not* used as the test, since the trials are not independent and the two groups differ.
+
+Design: each round picks up to 6 of its ~21 eligible auctions by a hash, so the rest is a random control group. `holdout.py` follows those (groups `holdout`, `coins` = unaffordable, `denied` = EA refused the opening bid) with status reads after their end, read-only.
+
+Measure: share of finals below half the quoted low, auctions we took part in (EA accepted the opening bid) against `holdout`; the same for `denied` against `holdout`. The quoted low can be too high (see the note above) in the same way in both groups, so shares are comparable to each other but not to 26%.
+
+Read when at least 40 auctions with an accepted opening bid have closed AND at least 100 holdouts have a recorded final, all from this launch:
+- Bid share at least 15 points below holdout, and a 95% bootstrap interval (clustered by round) of the difference that excludes 0: taking part removes the cheap endings. Stop the step-up strategy on this population and plan the next idea from the offline data.
+- Difference within 10 points, interval includes 0: taking part does not explain 32 of 33; look at selection and timing (price at the bid, time left) with the same holdout data.
+- Otherwise continue to 80 bid auctions, then decide.
+Win economics (cost, sale, per arm) are reported separately and are not part of this rule.

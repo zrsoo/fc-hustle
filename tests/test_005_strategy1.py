@@ -989,4 +989,69 @@ class StepUp(Base):
         self.assertTrue(all(m['cap'] == 10750 and 'arm' not in m for m in h.controller.journal.members()))
 
 
+class HoldoutGroup(Base):
+    """Read-only control group of the step-up test: what a round did not bid on."""
+    def live(self, count=21, **values):
+        from fc_access.controller_v1.market_data import MarketData
+        path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        h = Harness(path, count); self.addCleanup(h.close)
+        m = MarketData(path/'market.sqlite3'); self.addCleanup(m.close)
+        h.config = replace(h.config, step_up=(0.5, 0.8), holdout=True, interleave=True, max_auction_seconds=1200, min_seconds_left=15, **values)
+        h.controller = Controller(h.store, h.adapter, h.cache, config=h.config, ids=h.ids, clock=h.clock.clock, sleep=h.clock.sleep, market=m)
+        h.controller.resume()
+        for r in h.ea.rows: r['expires'] = 60
+        return h, m
+
+    def rows(self, m):
+        return m.db.execute('SELECT trade_id,grp,status,final_bid,low,cap FROM holdout_v1').fetchall()
+
+    def test_the_rest_of_a_round_is_kept_and_never_bid_on(self):
+        h, m = self.live(); h.controller._acquire()
+        bids = {c['command']['params']['target']['trade_id'] for c in h.calls('bid')}
+        got = self.rows(m)
+        self.assertEqual(len(bids), 6); self.assertEqual(len(got), 15)
+        self.assertTrue(all(g == 'holdout' and s == 'open' for _, g, s, *_ in got))
+        self.assertFalse(bids & {r[0] for r in got})
+        self.assertTrue(all(low == 12000 for *_, low, cap in got))
+
+    def test_reads_after_the_end_record_the_final_price(self):
+        h, m = self.live(); h.controller._acquire()
+        bids = {c['command']['params']['target']['trade_id'] for c in h.calls('bid')}
+        left = [r for r in h.ea.rows if r['trade_id'] not in bids]
+        left[0].update(trade_state='closed', current_bid=1400, expires=-1)
+        left[1].update(trade_state='expired', current_bid=0, expires=-1)
+        left[2].update(current_bid=3000, expires=25)
+        h.clock.value += 70; n, searches = len(h.calls('bid')), len(h.calls('search'))
+        while h.controller.holdout.step(): pass
+        got = {r[0]: r for r in self.rows(m)}
+        self.assertEqual((got[left[0]['trade_id']][2], got[left[0]['trade_id']][3]), ('sold', 1400))
+        self.assertEqual(got[left[1]['trade_id']][2], 'expired')
+        self.assertEqual(got[left[2]['trade_id']][2], 'open', 'a war: read again later')
+        self.assertEqual(len(h.calls('bid')), n)
+        self.assertEqual(len(h.calls('search')), searches, 'never a search')
+
+    def test_denied_auctions_are_followed_too(self):
+        h, m = self.live(2); h.ea.bid_modes = {r['trade_id']: 'denied' for r in h.ea.rows}
+        h.controller._acquire()
+        self.assertEqual({g for _, g, *_ in self.rows(m)}, {'denied'})
+
+    def test_an_unreadable_trade_is_dropped_after_a_single_read(self):
+        h, m = self.live(); h.controller._acquire()
+        bids = {c['command']['params']['target']['trade_id'] for c in h.calls('bid')}
+        h.ea.unmapped = {r['trade_id'] for r in h.ea.rows if r['trade_id'] not in bids}
+        h.clock.value += 70
+        while h.controller.holdout.step(): pass
+        self.assertEqual({r[2] for r in self.rows(m)}, {'lost'})
+
+    def test_flag_needs_the_step_up_test_and_is_off_by_default(self):
+        self.assertFalse(ControllerConfig().holdout)
+        for bad in (dict(holdout=True), dict(holdout=1, step_up=(0.5,))):
+            with self.assertRaises(ValueError): ControllerConfig(**bad)
+        ControllerConfig(holdout=True, step_up=(0.5,))
+        from fc_access.controller_v1 import local_monitor as lm
+        from fc_access.controller_v1.__main__ import controller_config
+        c = controller_config(lm.parser().parse_args(['launch', '--step-up', '0.5', '--holdout']))
+        self.assertTrue(c.holdout)
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)
