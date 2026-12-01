@@ -19,7 +19,10 @@ DEFAULT = dict(searches_per_hour=100, holdout=True, watch=True, follow=True, lad
 TRADING_SEARCHES = 80
 # A ladder is several searches in a row: it starts only with room for this many.
 LADDER_ROOM = 10
-DISCOVERY_ROOM = 9
+DISCOVERY_ROOM = 3
+# Ladders leave this many of the monitoring searches to discovery, which answers the
+# open question and is cheap (live 2026-12-01: ladders used the hour's cap and starved it).
+LADDER_KEEPS = 30
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS mode_v1(at REAL NOT NULL, mode TEXT NOT NULL, cause TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS mode_v1_at ON mode_v1(at);
@@ -107,7 +110,7 @@ class Monitor:
                 self._search(work)
                 if col.next_discovery > self.c.clock(): col.next_discovery = self.c.clock()+r['discovery_interval']
                 return True
-            if r['ladder'] and self.allow(LADDER_ROOM):
+            if r['ladder'] and self.allow(LADDER_ROOM+LADDER_KEEPS):
                 if self.queue is None or not self.queue or self.c.clock()-self.queue_at > 60:
                     self.queue, self.queue_at = col.targets(), self.c.clock()
                 quiet = not col.watching or self.c.clock()-col.last_ladder >= WATCH_LADDER

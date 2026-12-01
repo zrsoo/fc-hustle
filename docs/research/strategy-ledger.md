@@ -115,3 +115,6 @@ Fix: `"trading": false` in the recipe drains the bot (no new opening bids, live 
 
 Recipe change 06:45 (read-only): during the block the lane was 9% used (14 of 150 requests in 5 minutes; auctions are thin and nothing was due), so price ladders are back on and the monitoring search cap is 110/h. They give true lows for the traded cards (cycle 4 and 5 caps, the matched-baseline lows for later).
 Cycle 4 so far: 10 walks, 8 cards, second page full 7 times, 5 lower by 2% or more, worst 22% (quote 5,500, walked 4,500). Not read yet (rule: 40 walked cards).
+
+Recipe change 07:05 (read-only) and a defect I introduced: the ladders turned on at 06:44 used up the hour's monitoring searches, so from about 06:53 neither discovery nor ladders ran (828 follows and 23 ladders did not move for 10 minutes) and the side question stopped. Ladders are off again. The code now keeps 30 monitoring searches for discovery (not deployed yet, batched with the next safe restart).
+By half hour, control group finals (quoted low): 05:00 7% below half (n 73), 05:30 11% (28), 06:00 47% (34), 06:30 25% (12). Denied: 06:00 83% (6), 06:30 33% (3). Observation only; hours of other days are needed.

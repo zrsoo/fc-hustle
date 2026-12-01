@@ -1132,6 +1132,17 @@ class Modes(Base):
         mon.searched = []; mon.recipe['searches_per_hour'] = 1000
         self.assertTrue(mon.allow(170)); self.assertFalse(mon.allow(171), 'leaves 80 of the 250 to trading')
 
+    def test_ladders_leave_room_for_discovery(self):
+        h, m = self.live(search_budget=250); mon = h.controller.monitor
+        mon.recipe['searches_per_hour'] = 60
+        mon.searched = [h.clock.clock()]*21           # 39 of the 60 left: no ladder, discovery still runs
+        self.assertTrue(mon.allow(3)); self.assertFalse(mon.allow(10+30))
+        ran = []
+        mon.collector.ladder = lambda *a: ran.append('ladder'); mon.collector.targets = lambda: [(123, 'ladder', 'index')]
+        mon.collector.discovery = lambda: ran.append('discovery')
+        mon.collector.next_discovery = 0.; mon.step(True)
+        self.assertEqual(ran, ['discovery'])
+
     def test_a_live_auction_comes_first(self):
         h, m = self.live(1); c = h.controller; c._acquire()
         h.ea.rows[0].update(bid_state='outbid', current_bid=1000, expires=5)
