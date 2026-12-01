@@ -248,7 +248,7 @@ So the time of the first accepted bid separates the explanations: before 00:00 n
 
 Cycle 7, benchmark written 23:05 before any of its data: of 1,019 control auctions with a final since Dec 1 02:11, 13.7% (957 seen before 18:00) and 9.7% (62 since) ended at or below 65% of the low, the cap. If our bids changed nothing, a bid straight to the cap would win about that share of closed auctions (10 to 14%). Clearly more would mean a big bid keeps rivals away, clearly less that it draws them. The step way won 6 of 83 (7%) on Dec 1.
 
-### The user's plan, 2026-12-01 23:58
+### The user's plan, 2026-12-01 23:57
 
 - Wait for the bid refusals to end, keep the current version running, advance cycles 3, 6 and 7. No new cycles, no code changes (a defect that stops the bot is still fixed). Results and the change each would lead to are recorded here, not applied: the "adopt" and "drop" rules of the open cycles are suspended as actions.
 - When EA next refuses bids for load (BID_THROTTLED, not the 461 denial blocks): apply the barebones version, as a flag if possible, otherwise as a separate v2; both versions stay.
