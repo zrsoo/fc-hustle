@@ -21,10 +21,11 @@ import zlib
 
 from fc_access.production_v1.contracts import Search, stamp, parse_response, fresh
 from fc_access.production_v1.prices import PriceService, CardKey
-from fc_access.production_v1.pricing import PricingService
+from fc_access.production_v1.pricing import PricingService, affordable_cap
 from .config import ControllerConfig
 from .executor import SerializedExecutor
 from .journal import BatchJournal
+from .collector import below
 
 
 SAFE_ERRORS = {'ValueError','TypeError','KeyError','RuntimeError','TimeoutError','OSError','IndexError',
@@ -41,6 +42,9 @@ STEP_UP_QUOTING = 20.
 # ...and takes at most this many: one cycle (a read, a bid on each, a readback, 2 s
 # apart) must fit well inside the ~30 s every late bid leaves on an auction's clock.
 STEP_UP_SELECT = 6
+# A walked low is used for this long, and a walk takes at most this many searches.
+WALK_FRESH = 1800.
+WALK_STEPS = 3
 # ...and answers a rival only inside this many seconds of the end: a bid there puts
 # the clock back to ~30 s, while an earlier one only raises the price.
 STEP_UP_REBID_LEFT = 45.
@@ -98,6 +102,8 @@ class Controller:
         self.holdout=Holdout(self) if self.config.holdout and market is not None else None
         from .monitor import Monitor
         self.monitor=Monitor(self) if self.config.modes and market is not None else None
+        # True lows found by a walk (config.walk_low): card -> (low, clock, quoted low, searches).
+        self.walked={}
         # Opening bids EA denied in a row (config.modes): two start a block.
         self.denied_run=0
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
@@ -308,22 +314,30 @@ class Controller:
                 if self.config.step_up and self.clock()-quoting>STEP_UP_QUOTING:break
                 if version not in quotes:
                     quotes[version]=self.pricing.quote(row,rules,X=self.config.margin)
+                    if self.config.walk_low:self._walk_low(bid,version,quotes[version])
             for row,minimum,rules in prepared:
                 t=identity(row);quote=quotes.get(t['definition_id'])
                 if quote is None or not quote.completed:continue
                 quote=self.pricing.quote(row,rules,X=self.config.margin)
                 if quote.status!='COMPLETE' or not quote.completed:continue
                 if minimum is None or quote.max_affordable_bid is None or minimum>quote.max_affordable_bid or row['buy_now_price'] and minimum>=row['buy_now_price']:continue
-                cap=quote.max_affordable_bid;extra={}
+                cap=quote.max_affordable_bid;extra={};resale=quote.resale_price
+                if self.config.walk_low:
+                    w=self.walked.get(t['definition_id'])
+                    if w and self.clock()-w[1]<WALK_FRESH and w[0]<resale:
+                        resale=w[0];extra=dict(quoted_price=quote.resale_price)
+                        try:cap=affordable_cap(rules,resale,self.config.margin)
+                        except (ValueError,TimeoutError):continue
+                        if cap is None or minimum>cap:continue
                 if self.config.step_up:
                     arm=step_up_arm(t['trade_id'],self.config.step_up)
                     # Rounded down to a 50-coin value first: those ticks are stored.
-                    cap=min(cap,rules.floor(int(arm*quote.resale_price)//50*50) or 0)
-                    if minimum>min(cap,STEP_UP_ENTRY*quote.resale_price):continue
-                    extra=dict(arm=arm)
+                    cap=min(cap,rules.floor(int(arm*resale)//50*50) or 0)
+                    if minimum>min(cap,STEP_UP_ENTRY*resale):continue
+                    extra['arm']=arm
                 eligible.append(dict(target=t,row=row,read_id=discovery['command_id'],observed_at=at,
                     deadline=(stamp(at)+timedelta(seconds=row['expires'])).isoformat(),minimum=minimum,**extra,
-                    cap=cap,resale_price=quote.resale_price,quote=asdict(quote)))
+                    cap=cap,resale_price=resale,quote=asdict(quote)))
                 if t['trade_id'] in retries:eligible[-1]['retry_of']=retries[t['trade_id']]
             n_eligible=len(eligible)
             if eligible:
@@ -463,6 +477,34 @@ class Controller:
     # a question to the page, never a derived tick.
     WARM_VALUES=tuple(range(150,31001,50))
     WARM_CALLS_PER_ROUND=15
+
+    def _walk_low(self, bid, version, quote):
+        """The true cheapest listing of a card, when its quote's second page came back full.
+
+        A quote's two pages show 21 listings each, unsorted: the second is capped at the first
+        one's low and holds the cheapest only when it is not full. Otherwise up to WALK_STEPS
+        further searches just below the cheapest seen find out whether there is one."""
+        known=self.walked.get(version)
+        if known and self.clock()-known[1]<WALK_FRESH:return
+        if not quote.completed:return
+        samples=quote.evidence['samples'];low=quote.resale_price;searches=0
+        try:
+            while searches<WALK_STEPS and len(samples)>1 and (samples[1].get('returned_count') or 0)>=21 and low>150:
+                v=self.native.search(self.ids(),Search.pricing(version,max_buy=below(low)))
+                searches+=1
+                prices=[r['buy_now_price'] for r in v['result']['auctions'] or [] if r['trade_state']=='active' and r['buy_now_price']
+                        and r['item']['definition_id']==version and (r['starting_bid'],r['buy_now_price'])!=(600,10000)]
+                if not prices:break
+                low=min(prices)
+        except ValueError as error:
+            if type(error).__name__=='SupervisionLost':raise
+            if str(error)=='service_failed':
+                self.search_hold_until=self.clock()+self.config.throttle_pause
+                self.journal.metric(bid,'SEARCH_THROTTLED',pause=self.config.throttle_pause,source='walk')
+            return
+        self.walked[version]=(low,self.clock(),quote.resale_price,searches)
+        self.journal.metric(bid,'WALK_LOW',definition_id=version,quoted=quote.resale_price,walked=low,searches=searches,
+                            second_page=samples[1].get('returned_count') if len(samples)>1 else None)
 
     def _prepare_rules(self, bid):
         """Stored price rules: one startup check of stored ticks against the page,

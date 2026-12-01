@@ -1172,4 +1172,57 @@ class Modes(Base):
             self.assertEqual(made[-1].denial_window, window)
 
 
+class WalkLow(Base):
+    """A quote whose second page is full hides cheaper listings (config.walk_low)."""
+    def live(self, prices, **values):
+        h = self.make(3, step_up=(0.5,), walk_low=True, **values)
+        for r in h.ea.rows: r['expires'] = 100
+        # EA shows 21 listings a page, in no price order: here the dearest first.
+        book = sorted((auction(123, p, 2000+k) for k, p in enumerate(prices)), key=lambda r: -r['buy_now_price'])
+        self.refuse = None
+        def page(c):
+            p = c['params']
+            if c['operation'] == 'search' and p.get('purpose') == 'pricing':
+                if self.refuse and p.get('max_buy') and p['max_buy'] < self.refuse: h.ea.search_throttle = True
+                h.ea.offers = [r for r in book if 'max_buy' not in p or r['buy_now_price'] <= p['max_buy']][:21]
+        h.ea.on_request = page
+        return h
+
+    def test_a_full_second_page_is_walked_to_the_true_low(self):
+        h = self.live([12000]*21+[11500]*25+[10500])        # pages 1 and 2 are full of dearer listings
+        h.controller._acquire()
+        w = h.metrics('WALK_LOW')[-1]
+        self.assertEqual((w['quoted'], w['walked'], w['second_page']), (12000, 10500, 21))
+        m = h.controller.journal.members()[0]
+        self.assertEqual((m['resale_price'], m['cap'], m['quoted_price']), (10500, 5200, 12000))
+
+    def test_a_page_that_is_not_full_costs_no_search(self):
+        h = self.live([12000]*5+[11500]); h.controller._acquire()
+        w = h.metrics('WALK_LOW')[-1]
+        self.assertEqual((w['searches'], w['walked']), (0, w['quoted']))
+
+    def test_a_walk_stops_after_three_searches(self):
+        h = self.live([12000]*21+[11900]*21+[11800]*21+[11700]*21+[11600]*21+[11500]*21); h.controller._acquire()
+        self.assertEqual(h.metrics('WALK_LOW')[-1]['searches'], 3)
+
+    def test_a_fresh_walk_is_not_repeated(self):
+        h = self.live([12000]*21+[11500]*25+[10500]); c = h.controller; c._acquire(); n = len(h.calls('search'))
+        quote = c.pricing.quote(h.ea.rows[0], c.prices.loaded[next(iter(c.prices.loaded))], X=500)
+        before = len(h.calls('search')); c._walk_low('x', 123, quote)
+        self.assertEqual(len(h.calls('search')), before); self.assertEqual(len(h.metrics('WALK_LOW')), 1)
+
+    def test_a_refused_search_pauses_searches_and_keeps_no_walk(self):
+        h = self.live([12000]*21+[11500]*25); self.refuse = 11900
+        h.controller._acquire()
+        self.assertEqual(h.metrics('WALK_LOW'), []); self.assertNotIn(123, h.controller.walked)
+        self.assertGreater(h.controller.search_hold_until, h.clock.clock())
+
+    def test_flag_off_changes_nothing_and_it_is_off_by_default(self):
+        self.assertFalse(ControllerConfig().walk_low)
+        h = self.make(3, step_up=(0.5,)); h.controller._acquire()
+        self.assertEqual(h.metrics('WALK_LOW'), [])
+        self.assertEqual(h.controller.journal.members()[0]['resale_price'], 12000)
+        with self.assertRaises(ValueError): ControllerConfig(walk_low=1)
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)
