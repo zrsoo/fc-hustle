@@ -903,7 +903,7 @@ class StepUp(Base):
 
     def test_rebids_one_step_until_the_cap_then_stops(self):
         h = self.live(1); h.controller._acquire(); row = h.ea.rows[0]
-        row.update(bid_state='outbid', current_bid=5800); h.controller.step()
+        row.update(bid_state='outbid', current_bid=5800, expires=40); h.controller.step()
         self.assertEqual(h.calls('bid')[-1]['command']['params']['amount'], 5900)
         n = len(h.calls('bid')); row['bid_state'] = 'outbid'; row['current_bid'] = 6000; h.controller.step()
         self.assertEqual(len(h.calls('bid')), n, 'the next bid would exceed the cap')
@@ -944,6 +944,23 @@ class StepUp(Base):
             if c['operation'] == 'search' and c['params']['purpose'] == 'pricing': h.clock.value += 15
         h.ea.on_request = slow; h.controller._acquire()
         self.assertEqual(len(h.calls('bid')), 1)
+
+    def test_answers_a_rival_only_near_the_end(self):
+        h = self.live(1, expires=170); h.controller._acquire(); row = h.ea.rows[0]; n = len(h.calls('bid'))
+        row.update(bid_state='outbid', current_bid=1000, expires=100); h.controller.step()
+        self.assertEqual(len(h.calls('bid')), n, 'too early: nothing to gain from raising now')
+        self.assertEqual(h.metrics('HOLD')[-1]['reason'], 'STEP_UP_WAIT')
+        row['expires'] = 40
+        for _ in range(3): h.controller.step()                              # a quiet maintenance pass may come first
+        self.assertEqual(h.calls('bid')[-1]['command']['params']['amount'], 1100)
+
+    def test_the_bid_order_does_not_follow_the_time_left(self):
+        h = self.live(21)
+        for k, r in enumerate(h.ea.rows): r['expires'] = 20+7*k
+        h.controller._acquire()
+        sent = [c['command']['params']['target']['trade_id'] for c in h.calls('bid')]
+        by_end = [r['trade_id'] for r in h.ea.rows]
+        self.assertEqual(len(sent), 6); self.assertNotEqual(sorted(sent, key=by_end.index), by_end[:6])
 
     def test_coins_are_reserved_up_to_the_cap(self):
         h = self.live(3, coin_reservation=True, entry_threshold=0); h.ea.credits = 13000

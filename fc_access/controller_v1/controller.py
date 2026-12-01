@@ -41,6 +41,9 @@ STEP_UP_QUOTING = 20.
 # ...and takes at most this many: one cycle (a read, a bid on each, a readback, 2 s
 # apart) must fit well inside the ~30 s every late bid leaves on an auction's clock.
 STEP_UP_SELECT = 6
+# ...and answers a rival only inside this many seconds of the end: a bid there puts
+# the clock back to ~30 s, while an earlier one only raises the price.
+STEP_UP_REBID_LEFT = 45.
 
 
 def error_code(error):
@@ -350,6 +353,10 @@ class Controller:
                                    inventory_response=inventory,threshold=self.config.entry_threshold)
             with self.store.lock,self.store.db:self.store.db.execute('UPDATE c4_inventory SET valid=1 WHERE singleton=1')
             selected=[]
+            if self.config.step_up:
+                # Ledger cycle 1: which auctions a round bids on must not depend on their
+                # time left, or a denial wave would look like an effect of it.
+                eligible.sort(key=lambda c:zlib.crc32((bid+c['target']['trade_id']).encode()))
             for candidate in eligible:
                 age=(self.now()-stamp(at)).total_seconds()
                 remaining=candidate['row']['expires']-age
@@ -1087,6 +1094,9 @@ class Controller:
                         try:row,_=self.store.linked_row(status['command_id'],m['target'])
                         except ValueError:continue
                         deadline=stamp(status['network_at'])+timedelta(seconds=row['expires'])
+                        if (self.config.step_up and row['bid_state']=='outbid' and
+                                (deadline-self.now()).total_seconds()>STEP_UP_REBID_LEFT):
+                            self._hold(bid,m['target'],'STEP_UP_WAIT');continue
                         if row['trade_state']=='active' and row['bid_state']=='outbid' and deadline>self.now():
                             actions.append((deadline,m,row,status['command_id']))
                         else:self._hold(bid,m['target'],'HIGHEST_OR_NOT_ACTIONABLE',bid_state=row['bid_state'],trade_state=row['trade_state'])
