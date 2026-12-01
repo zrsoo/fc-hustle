@@ -736,7 +736,8 @@ class Controller:
         self.denied_run+=denied
         if self.denied_run<2 and not self.denial_wave:return
         from .monitor import probe_seconds
-        w=self.denial_wave or dict(rounds=0,denials=0,started=self.clock(),started_at=self.now().isoformat(),interval=probe_seconds())
+        w=self.denial_wave or dict(rounds=0,denials=0,started=self.clock(),started_at=self.now().isoformat(),
+            interval=probe_seconds(self.monitor.recipe['probe_fast_share'] if self.monitor else 0.5))
         w['rounds']+=1;w['denials']+=denied;self.denial_wave=w
         self.denial_hold_until=self.clock()+w['interval']
         self.journal.metric(bid,'DENIAL_WAVE',state='ONGOING',rounds=w['rounds'],denials=w['denials'],pause=w['interval'],

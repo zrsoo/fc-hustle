@@ -14,7 +14,7 @@ from .collector import WATCH_LADDER, WATCH_RUN, Collector
 
 # 'trading': false in the recipe drains the bot: no new opening bids, live auctions are still
 # answered to the end. Used before every restart: a restart takes ~80 s and loses them.
-DEFAULT = dict(searches_per_hour=100, holdout=True, watch=True, follow=True, ladder=True, discovery_interval=120, trading=True)
+DEFAULT = dict(searches_per_hour=100, holdout=True, watch=True, follow=True, ladder=True, discovery_interval=120, trading=True, probe_fast_share=0.8)
 # Monitoring leaves this many of the hour's search budget to trading.
 TRADING_SEARCHES = 80
 # A ladder is several searches in a row: it starts only with room for this many.
@@ -35,6 +35,8 @@ def parse_recipe(text):
     out = {**DEFAULT, **value}
     for key in ('holdout', 'watch', 'follow', 'ladder', 'trading'):
         if type(out[key]) is not bool: raise ValueError('invalid_recipe')
+    if isinstance(out['probe_fast_share'], bool) or not isinstance(out['probe_fast_share'], (int, float)) or not 0 <= out['probe_fast_share'] <= 1:
+        raise ValueError('invalid_recipe')
     for key, low, high in (('searches_per_hour', 0, 1000), ('discovery_interval', 30, 86400)):
         if type(out[key]) is not int or not low <= out[key] <= high: raise ValueError('invalid_recipe')
     return out
@@ -156,5 +158,6 @@ class Monitor:
 PROBE_SECONDS = (120., 480.)
 
 
-def probe_seconds():
-    return secrets.choice(PROBE_SECONDS)
+def probe_seconds(fast_share=0.5):
+    """The fast interval with this probability, so a block's interval stays random but mostly cheap."""
+    return PROBE_SECONDS[0] if secrets.randbelow(10**6) < fast_share*10**6 else PROBE_SECONDS[1]

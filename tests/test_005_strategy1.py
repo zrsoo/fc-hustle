@@ -1083,6 +1083,16 @@ class Modes(Base):
         c.denial_hold_until = 0; c._acquire()
         self.assertIsNone(c.denial_wave); self.assertEqual(self.modes(m)[-1], ('trading', 'OPENING_ACCEPTED'))
 
+    def test_the_recipe_sets_how_often_the_fast_interval_is_drawn(self):
+        from fc_access.controller_v1.monitor import probe_seconds, parse_recipe, DEFAULT
+        self.assertEqual(DEFAULT['probe_fast_share'], 0.8)
+        self.assertEqual({probe_seconds(1.0) for _ in range(30)}, {120.0}); self.assertEqual({probe_seconds(0.0) for _ in range(30)}, {480.0})
+        share = sum(probe_seconds(0.8) == 120.0 for _ in range(1500))/1500
+        self.assertTrue(0.75 < share < 0.85, share)
+        for bad in ('{"probe_fast_share": 1.2}', '{"probe_fast_share": true}', '{"probe_fast_share": "x"}'):
+            with self.assertRaises(ValueError): parse_recipe(bad)
+        self.assertEqual(parse_recipe('{"probe_fast_share": 1}')['probe_fast_share'], 1)
+
     def test_one_denial_is_not_a_block(self):
         h, m = self.live(1); self.deny(h); h.controller._acquire()
         self.assertIsNone(h.controller.denial_wave); self.assertEqual(h.controller.denied_run, 1)
