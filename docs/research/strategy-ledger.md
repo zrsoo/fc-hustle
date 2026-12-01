@@ -186,8 +186,8 @@ Data window for cycle 6: from the relaunch that carries this fix (launch note "c
 
 Same launch arguments and recipe, note "cycle 6b resumed after the halt". The halt is not trading time; cycles 3 and 6 continue on their old windows. The profit baseline stays Dec 1 02:09. Coins before the first bid: 40,943, exactly the predicted 34,293 plus 6,650 (card 247819 sold at 7,000 during the halt).
 
-### Side question before cycle 7: do denials depend on the card? (written 19:13, before reading the history)
+### Side question before cycle 7: do denials depend on the card? (written 19:12, before reading the history)
 
 The first round after the resume was mixed: card 226268 accepted three times, 231432 denied twice, 245879 denied once. Hypothesis: inside a round where some opening bids are accepted and some denied, the outcome goes with the card (definition). Read-only test on stored bids: rounds with both outcomes since Nov 18, first attempts only (no retry of a denied target), this round (17:10 UTC) left out. Statistic: share of same-card pairs in a round with the same outcome. Permutation: outcomes shuffled inside each round, 20,000 times. Minimum 20 same-card pairs, else no conclusion. If p < 0.01: open a cycle that avoids a card for the block after its denial. Otherwise drop it. Known weakness: bids follow each other in time, so a block that begins mid-round gives neighbours the same outcome; also report the test with the outcomes' order kept (a change point per round) if the first one passes.
 
-Result (19:15): 13 mixed rounds with 48 opening bids (of 551 rounds, 952 bids, since Nov 20), 5 same-card pairs, under the minimum of 20. **No conclusion**, nothing changes. To be read again only when 20 pairs exist.
+Result (19:12): 13 mixed rounds with 48 opening bids (of 551 rounds, 952 bids, since Nov 20), 5 same-card pairs, under the minimum of 20. **No conclusion**, nothing changes. To be read again only when 20 pairs exist.
