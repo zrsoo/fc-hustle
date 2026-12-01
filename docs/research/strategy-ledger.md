@@ -147,3 +147,25 @@ Launch arms 0.65 and 0.90 of the walked low (`--step-up 0.65,0.9`), nothing else
 The rule was to read at 15 ended blocks per arm. At 5 per arm the gap is large: 2-minute probes 2.3, 2.2, 8.9, 2.4, 4.7 (mean 4.1), 8-minute probes 50.4, 25.8, 17.2, 154.9, 69.0 (mean 63.5). A one-sided permutation puts a gap this large at 1 in 252 (0.4%), two-sided 0.8%. I did not plan to look early, and looking repeatedly makes false alarms more likely than the p-value says, so this is a deviation, not the planned decision. Known confounds: an 8-minute probe cannot end a block before 8 minutes, so part of the gap is the detection delay (at most 8 minutes, about 13% of the mean gap); blocks were not matched for hour; the three blocks cut by restarts are excluded and were on the slow interval.
 
 Decision: keep learning, but mostly with the fast probe, because the cost of a wrong choice here is much smaller than an hour of lost trading (a probe chain is about 12 s of lane). From now on each block draws the 2-minute interval with probability 0.8 and the 8-minute one with 0.2, so the comparison can continue with a smaller price. The final reading still needs 15 ended blocks on the 8-minute interval, which will now take longer. Implemented as a recipe value (`probe_fast_share`, read at the start of each block), so it can be changed without a restart. Open question: whether faster probing itself shortens the block or only finds its end sooner; the next long block at a 2-minute interval, if it comes, will show which.
+
+## Cycle 5, stopped early 15:40 (a deviation from its pre-written rule; the user said "you decide, look at the data")
+
+The rule was 60 closed auctions per arm. I stopped the 90% arm at 19 closed, for these reasons and not because of the result alone:
+- Nested argument: a 90% cap wins every auction a 65% cap would win, plus ones that end between 65% and 90% of the low. So its extra wins are the only thing it adds. Those pay at most 0.05 x low (about 300), and the one it won is worth 255 at its purchase low and -125 at the low walked at 13:40.
+- It costs more to run: a median of 13.6 minutes live against 9.9 for the 65% arm, 6.9 rebids against 4.3, 53 against 35 thousand coin-minutes per auction, and 252 coins of profit per 1,000 k-coin-minutes against 6,797.
+- The expected extra profit of an auction in the 90% arm is at most its thin wins minus the longer wars, which block new rounds. The same number of wins at or below 65% (4 of 75 auctions with a cap of at least 65%) holds for all of them, so the 90% arm cannot beat the 65% arm on profit unless its extra wins are numerous, and they are 1 of 19.
+The 50% (0 of 24) and 80% (0 of 16) arms had already been dropped. From 15:40 only the 65% cap runs (4 of 40 closed won, profit 9,440 at the low, 236 per closed auction). These are 5 wins; nothing here is a confident estimate.
+
+## Cycle 6: rounds during bidding wars (written 15:40, before any of its data)
+
+Why: since the 14:15 relaunch, 30 trading minutes and 9 opened auctions (18 an hour). The gaps between rounds while trading were 29 of the 30 minutes (median 236 s), and the bot had coins to spend (0 coin skips). A live bidding war blocks every new round, and the bot waits. This, not the cap, limits how much it can contest.
+
+Change: `--overlap`. While a war runs and the soonest live auction still has more than 26 s, a short round of about 16 s may run: no new pricing (only cards already quoted and walked), at most 2 opening bids, and none if the round is over 12 s old. A rival's bid puts the clock back to ~30 s, so an answer is always possible within it; auctions needing an answer in the next 45 s are answered before.
+
+Design: alternating half hours, on or off by a hash of the half hour (about half each), so both settings run under the same hours. Same cap (65%), same everything else.
+Measured per half hour, in trading-mode time only: opened auctions per trading hour; late losses, meaning auctions we were top bidder or had bid on that closed as lost at or below our cap for a reason other than a tie at exactly the cap; mean profit per closed auction; searches and requests used.
+Read when each setting has 3 hours of trading time and 30 accepted opening bids.
+- Adopt always on if opened auctions per trading hour are at least 1.5 times the off setting's AND late losses do not rise by more than 3 points of closed auctions.
+- Drop it if late losses rise by more than 3 points, or opened auctions rise by less than 10%.
+- Otherwise: keep alternating up to 6 hours each, then decide on the point estimates and say so.
+Guard: stop at once if two auctions are lost at or below cap in one on half hour for lateness.
