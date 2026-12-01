@@ -23,3 +23,5 @@ Read after 30 opening bids, with at least 8 in each of A+B and C+D:
 - Otherwise: no conclusion, keep collecting up to 100 bids, then stop asking this question.
 
 Fisher uses bids as independent, which waves break: also compare within rounds, and state that the p-value is optimistic.
+
+Data window: only bids sent by the run launched at 02:28 on Dec 1 (generation 3136f51c or an automatic restart of it) count. The 12 bids before it are not randomised and are *not* part of the test: <60 s 0 accepted / 10 denied, 60-180 s 2 accepted / 0 denied (the wave ended in between, so this is only a hint). Those two accepted bids were also the first accepted on Dec 1.
