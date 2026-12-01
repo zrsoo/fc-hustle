@@ -42,6 +42,13 @@ STEP_UP_QUOTING = 20.
 # ...and takes at most this many: one cycle (a read, a bid on each, a readback, 2 s
 # apart) must fit well inside the ~30 s every late bid leaves on an auction's clock.
 STEP_UP_SELECT = 6
+# Overlap (config.overlap): a short round during bidding wars. Every bid puts an auction's
+# clock back to ~30 s, so a round of ~16 s started with more than OVERLAP_MIN left on the
+# soonest live auction cannot cost an answer. It prices nothing new, bids on at most
+# QUICK_BIDS auctions and drops them if it is already slow (6 requests, 2 s each).
+OVERLAP_MIN = 26.
+QUICK_BIDS = 2
+QUICK_LATE = 14.
 # A walked low is used for this long, and a walk takes at most this many searches.
 WALK_FRESH = 1800.
 WALK_STEPS = 3
@@ -108,6 +115,8 @@ class Controller:
         self.walked={}
         # Opening bids EA denied in a row (config.modes): two start a block.
         self.denied_run=0
+        # A short round running during a war, and the last half hour whose setting was logged.
+        self.quick=False;self.overlap_logged=None
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
         self.lock=store.controller_lock
         if not self.lock.acquire(blocking=False):raise RuntimeError('controller_step_already_running')
@@ -215,6 +224,7 @@ class Controller:
 
     def _acquire(self):
         j=self.journal;bid=self.ids();start=self.clock()
+        quick,self.quick=self.quick,False
         j.begin(bid,asdict(self.config),self.now().isoformat())
         burst=None;handoff=None;expiry_misses=0;long_skips=0;retries={};denied=0;attempted=0;coin_skips=0;accepted=0
         page=None;pages_skipped=0
@@ -222,7 +232,7 @@ class Controller:
         interleaved=self.config.interleave and any(self._needs_status(m) for m in j.members())
         price_before=dict(self.market.stats)
         try:
-            self._prepare_rules(bid)
+            if not quick:self._prepare_rules(bid)
             price_before=dict(self.market.stats)  # warm-up is reported by PRICE_RULES
             balance_id=self.ids()
             try:balance=self.adapter.read(balance_id,'balance')
@@ -276,7 +286,7 @@ class Controller:
                 # A busy market fills a page with auctions in their last seconds: step to
                 # the next page (results are ordered by time left) when none has enough.
                 if (any(r['expires']-age>self.config.min_seconds_left for r in rows) or
-                        page>=self.config.discovery_pages or len(rows)<21):break
+                        page>=(1 if quick else self.config.discovery_pages) or len(rows)<21):break
                 pages_skipped+=1
             found=len(rows)
             j.update_batch(bid,discovery=discovery,discovery_at=at,band=list(band),discovery_page=page)
@@ -297,6 +307,7 @@ class Controller:
                     long_skips+=1;continue
                 if retry is not None:retries[t['trade_id']]=retry
                 version=t['definition_id']
+                if quick and not self._ready(version):continue
                 if version not in rules_by_version:
                     try:
                         rules_by_version[version]=self.market.load(key=CardKey(version))
@@ -394,6 +405,7 @@ class Controller:
                 selected.append(c)
                 # In a block one real candidate is enough to see whether EA accepts again.
                 probe=1 if self.config.modes and self.denial_wave else 99
+                if quick:probe=min(probe,QUICK_BIDS)
                 if len(selected)>=min(STEP_UP_SELECT if self.config.step_up else 10,50-known,watch_slots,probe):break
             n_selected=len(selected)
             if self.holdout:
@@ -418,6 +430,7 @@ class Controller:
                 reason=None
                 if self.now()>=stamp(c['deadline']):reason='EXPIRED';expiry_misses+=1
                 elif not j.inventory_valid() or not fresh(inv_age,self.config.inventory_max_age):reason='INVENTORY_INVALID'
+                if not reason and quick and self.clock()-start>QUICK_LATE:reason='QUICK_LATE'
                 if reason:
                     j.metric(bid,'INITIAL_SKIPPED',target=c['target'],reason=reason,observation_age=age,inventory_age=inv_age);continue
                 result=self._bid(bid,c,c['read_id'],c['row'],'initial')
@@ -471,7 +484,7 @@ class Controller:
                      band=list(band) if band else None,found=found,eligible=n_eligible,selected=n_selected,
                      page=page,pages_skipped=pages_skipped,
                      spendable_start=spendable_start,spendable_end=spendable,min_skipped_cap=min_skipped,cheapest_cap=cheapest,
-                     searches_last_hour=self.searches_last_hour(),interleaved=interleaved,
+                     searches_last_hour=self.searches_last_hour(),interleaved=interleaved,quick=quick,
                      state=self.store.db.execute('SELECT state FROM c4_policy_batches WHERE id=?',(bid,)).fetchone()[0])
             if interleaved:self._overrun_check(bid,'ACQUIRING',end-start)
 
@@ -963,6 +976,24 @@ class Controller:
         return (m['state']=='ACTIVE' and row.get('bid_state')=='outbid' and
                 type(row.get('current_bid')) is int and row['current_bid']>=m['cap'])
 
+    def _ready(self, version):
+        """A quick round prices nothing new: the card's quote, limits and (if used) walk are at hand."""
+        key=CardKey(version);a=self.adapter.native
+        if key not in self.market.latest and (self.rules is None or self.rules.caps(key.game,key.platform,version,now=time.time()) is None):return False
+        if self.config.walk_low:
+            w=self.walked.get(version)
+            if not w or self.clock()-w[1]>=WALK_FRESH:return False
+        return self.pricing.cache.get(a.context,version,now=a.now(),source=a.source) is not None
+
+    def _overlap_on(self):
+        """Overlap alternates by half hour, on or off by a hash of it, so both settings
+        are measured under the same conditions (ledger cycle 6)."""
+        block=int(self.now().timestamp()//1800);on=zlib.crc32(f'overlap{block}'.encode())%2==0
+        if self.overlap_logged!=block:
+            self.overlap_logged=block
+            self.journal.metric(self.journal.state()['batch_id'],'OVERLAP',block=block,on=on)
+        return on
+
     def _idle_for_monitor(self):
         """No opening bids can be sent now: a denial block, a search pause, coins short or a drain."""
         return bool(self.denial_wave or self.clock()<self.search_hold_until or self.coins_short or
@@ -1009,7 +1040,7 @@ class Controller:
         auction ends more than interleave_window seconds from now."""
         if not self.config.interleave:return False
         soonest=self._soonest_end()
-        if soonest is None or soonest>self.config.interleave_window:return False
+        if self.quick or soonest is None or soonest>self.config.interleave_window:return False
         self.journal.checkpoint(phase='MANAGING');return True
 
     def searches_last_hour(self):
@@ -1235,6 +1266,12 @@ class Controller:
                     # outbid beyond our cap cannot be rebid and must not block.
                     # Nothing actionable live (all priced out, or bid_at_cap): no window.
                     horizon=float('inf') if soonest is None else soonest
+                    quick=(self.config.overlap and OVERLAP_MIN<horizon<=self.config.interleave_window and
+                           self._acquisition_blocked() is None and self._overlap_on())
+                    if quick:
+                        self.last_interleave_wait=None;self.quick=True
+                        j.metric(bid,'INTERLEAVE',step='QUICK',soonest_end=soonest)
+                        j.checkpoint(phase='ACQUIRING');return
                     if submitted:wait='REBID_CYCLE'
                     elif horizon>self.config.maintenance_window and self._maintenance_due():
                         self.last_interleave_wait=None

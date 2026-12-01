@@ -1297,4 +1297,74 @@ class MonitorInABlock(Modes):
         c._manage()
 
 
+class Overlap(Base):
+    """Short rounds during bidding wars (config.overlap)."""
+    def live(self, on=True, overlap=True, **values):
+        h = self.make(3, step_up=(0.5,), interleave=True, max_auction_seconds=1200, min_seconds_left=15, overlap=overlap, **values)
+        h.controller._overlap_on = lambda: on
+        for r in h.ea.rows: r['expires'] = 100
+        h.controller._acquire()
+        add_rows(h, 500, 4)
+        for r in h.ea.rows[-4:]: r['expires'] = 100
+        h.controller.market.latest                                   # card 123 was priced by the first round
+        return h
+
+    def war(self, h, left):
+        for r in h.ea.rows[:3]: r.update(bid_state='highest', expires=left)
+
+    def test_a_round_runs_during_a_war_when_the_clock_allows(self):
+        h = self.live(); self.war(h, 28); n = len(h.calls('bid')); d = len(discoveries(h))
+        h.controller.step(); h.controller.step()
+        self.assertEqual(len(discoveries(h)), d+1)
+        self.assertEqual(len(h.calls('bid')), n+2, 'at most two opening bids in a short round')
+        self.assertTrue(h.metrics('INTERLEAVE')[-1]['step'] == 'QUICK' or any(x['step'] == 'QUICK' for x in h.metrics('INTERLEAVE')))
+        self.assertTrue(h.metrics('ACQUISITION')[-1]['quick'])
+
+    def test_not_when_an_auction_is_too_close_to_its_end(self):
+        h = self.live(); self.war(h, 20); d = len(discoveries(h))
+        for _ in range(3): h.controller.step()
+        self.assertEqual(len(discoveries(h)), d)
+
+    def test_not_in_the_half_hours_that_are_off(self):
+        h = self.live(on=False); self.war(h, 28); d = len(discoveries(h))
+        for _ in range(3): h.controller.step()
+        self.assertEqual(len(discoveries(h)), d)
+
+    def test_the_flag_off_keeps_the_window_closed(self):
+        h = self.live(overlap=False); self.war(h, 28); d = len(discoveries(h))
+        for _ in range(3): h.controller.step()
+        self.assertEqual(len(discoveries(h)), d)
+
+    def test_a_short_round_prices_nothing_new_and_skips_unready_cards(self):
+        h = self.live(); self.war(h, 28); h.ea.rows[-1]['item']['definition_id'] = 999
+        n = len([c for c in h.calls('search') if c['command']['params']['purpose'] == 'pricing'])
+        h.controller.step(); h.controller.step()
+        self.assertEqual(len([c for c in h.calls('search') if c['command']['params']['purpose'] == 'pricing']), n)
+        sent = {c['command']['params']['target']['trade_id'] for c in h.calls('bid')}
+        self.assertNotIn(h.ea.rows[-1]['trade_id'], sent)
+
+    def test_a_slow_short_round_sends_no_late_opening_bid(self):
+        h = self.live(); self.war(h, 28); n = len(h.calls('bid'))
+        def slow(c):
+            if c["operation"] == "transfer_list": h.clock.value += 15
+        h.ea.on_request = slow; h.controller.step(); h.controller.step()
+        self.assertEqual(len(h.calls('bid')), n)
+        self.assertEqual(h.metrics('INITIAL_SKIPPED')[-1]['reason'], 'QUICK_LATE')
+
+    def test_the_setting_alternates_by_half_hour_and_is_logged_once_each(self):
+        h = self.live(); real = type(h.controller)._overlap_on.__get__(h.controller)
+        seen = set()
+        for k in range(40):
+            h.clock.value += 1800; seen.add(real())
+        self.assertEqual(seen, {True, False})
+        n = len(h.metrics('OVERLAP')); real(); real()
+        self.assertEqual(len(h.metrics('OVERLAP')), n)
+
+    def test_the_flag_needs_the_step_up_test_and_interleave(self):
+        self.assertFalse(ControllerConfig().overlap)
+        for bad in (dict(overlap=True), dict(overlap=True, step_up=(0.5,)), dict(overlap=1, step_up=(0.5,), interleave=True)):
+            with self.assertRaises(ValueError): ControllerConfig(**bad)
+        ControllerConfig(overlap=True, step_up=(0.5,), interleave=True)
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)
