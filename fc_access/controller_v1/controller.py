@@ -999,6 +999,18 @@ class Controller:
         return bool(self.denial_wave or self.clock()<self.search_hold_until or self.coins_short or
                     not self.monitor.recipe['trading'])
 
+    def _answer_end(self):
+        """Seconds until the soonest auction we must still answer ends: one where we are outbid
+        and below our cap. An auction we lead needs no answer until a rival bids, and that puts
+        its clock back to ~30 s, so it does not hold a short round up. None if there is none."""
+        ends=[]
+        for m in self.journal.members():
+            if not self._needs_status(m) or self._is_priced_out(m):continue
+            proof=m.get('proof') or {};row=proof.get('row') or {}
+            if row.get('bid_state')!='outbid' or not proof.get('at') or row.get('expires') is None:continue
+            ends.append((stamp(proof['at'])+timedelta(seconds=row['expires'])-self.now()).total_seconds())
+        return min(ends) if ends else None
+
     def _soonest_end(self):
         """Seconds until the soonest live tracked auction we can still act on ends
         (None if none). Auctions priced out of our cap do not count; with
@@ -1266,7 +1278,8 @@ class Controller:
                     # outbid beyond our cap cannot be rebid and must not block.
                     # Nothing actionable live (all priced out, or bid_at_cap): no window.
                     horizon=float('inf') if soonest is None else soonest
-                    quick=(self.config.overlap and OVERLAP_MIN<horizon<=self.config.interleave_window and
+                    answer=self._answer_end()
+                    quick=(self.config.overlap and (answer is None or answer>OVERLAP_MIN) and horizon<=self.config.interleave_window and
                            self._acquisition_blocked() is None and self._overlap_on())
                     if quick:
                         self.last_interleave_wait=None;self.quick=True

@@ -1320,10 +1320,32 @@ class Overlap(Base):
         self.assertTrue(h.metrics('INTERLEAVE')[-1]['step'] == 'QUICK' or any(x['step'] == 'QUICK' for x in h.metrics('INTERLEAVE')))
         self.assertTrue(h.metrics('ACQUISITION')[-1]['quick'])
 
-    def test_not_when_an_auction_is_too_close_to_its_end(self):
-        h = self.live(); self.war(h, 20); d = len(discoveries(h))
+    def test_an_auction_we_lead_does_not_hold_a_round_up_however_short_its_clock(self):
+        h = self.live(); self.war(h, 4); d = len(discoveries(h))
+        h.controller.step(); h.controller.step()
+        self.assertEqual(len(discoveries(h)), d+1)
+
+    def test_not_when_an_auction_we_must_answer_is_close_to_its_end(self):
+        h = self.live(); self.war(h, 28); d = len(discoveries(h))
+        h.controller._answer_end = lambda: 20.0
         for _ in range(3): h.controller.step()
         self.assertEqual(len(discoveries(h)), d)
+        h.controller._answer_end = lambda: 40.0
+        h.controller.step(); h.controller.step()
+        self.assertEqual(len(discoveries(h)), d+1)
+
+    def test_the_answer_clock_ignores_auctions_we_lead_or_cannot_win(self):
+        h = self.live(); c = h.controller; now = h.clock.value
+        rows = c.journal.members()
+        def put(m, state, left, bid=1000, cap=None):
+            m = dict(m); m['proof'] = dict(at=c.now().isoformat(), row=dict(bid_state=state, expires=left, current_bid=bid)); 
+            if cap: m['cap'] = cap
+            return m
+        c.journal.members = lambda: [put(rows[0], 'highest', 5), put(rows[1], 'outbid', 60), put(rows[2], 'outbid', 8, bid=99999)]
+        c._needs_status = lambda m: True
+        self.assertEqual(round(c._answer_end()), 60)                          # leading ignored; priced out (bid over cap) ignored
+        c.journal.members = lambda: [put(rows[0], 'highest', 5)]
+        self.assertIsNone(c._answer_end())
 
     def test_not_in_the_half_hours_that_are_off(self):
         h = self.live(on=False); self.war(h, 28); d = len(discoveries(h))
