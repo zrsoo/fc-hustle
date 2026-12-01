@@ -68,7 +68,7 @@ Read at 15 ended blocks per arm. If the 120 s arm's median block is at most 1.5 
 
 Note on cycles 1 and 2: in a block only one bid is sent per round now, so they collect more slowly there; their rules are unchanged.
 
-### Cycle 2 side question, written 05:15 before looking at its data: where did the cheap endings go?
+### Cycle 2 side question, written 05:08 before looking at its data: where did the cheap endings go?
 
 Seen so far (Dec 1 since 02:42, quoted low): 17 control-group auctions with a final price, 0 below half the low, all at 85% or more; 6 we took part in, 0 below half. Offline baseline (Nov 28 to 30, same band, same cards, entry price below 18% of the ladder low, 60 to 340 s left, hours 02 to 05): 31% below half, n = 1,085. All 32 cards seen tonight are in the baseline (28% below half, n = 10,730), so the cards are not the reason. The control group shows the same as the auctions we bid on, which speaks against our participation as the cause; n is too small for the cycle 2 rule.
 
