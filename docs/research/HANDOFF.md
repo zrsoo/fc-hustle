@@ -1,5 +1,7 @@
 # Handoff: halted 2026-12-01 16:19 (Romania time)
 
+**Resumed on the user's word on 2026-12-01 at 19:08. The state below is the one at the halt, kept for reference; the current one is in the ledger and `stepcheck.py`.**
+
 The user asked to halt because of travel, and to record data and conclusions so the cycle can resume later. The bot is stopped (drained first), all schedules and background watchers are cancelled, nothing is running. Do not start anything until the user says to resume.
 
 Read first, in this order: `AGENTS.md`, this file, `docs/research/strategy-ledger.md` (all rules, readings and deviations), then memory (`fc-paused-2026-12-01`).
