@@ -134,3 +134,10 @@ Launch arms 0.65 and 0.90 of the walked low (`--step-up 0.65,0.9`), nothing else
 - The difference is the time left when first seen, not the pipeline. On the same filter (price below 18% of the ladder low, same lows): control auctions first seen with 60 to 340 s left: 32% below half (36 of 113); first seen with more than 340 s left: 10% (278). The follows: 28% (118) and 9% (433). Baseline (Nov 28 to 30, 60-340 s): 31% (n = 1,085). So the cheap endings are not missing tonight: the matched share is the same as in the baseline in both groups.
 - My puzzle came from comparing unmatched sets: the earlier control totals (7 to 17%) are dominated by auctions first seen with 10 to 20 minutes left, which end cheap in 9 to 10% of cases. By half hour the two groups also move together (09:30 60% and 44%, 05:00 0% and 17%, small n).
 - The rule's two outcomes did not include this one. It is the writer's fault for not matching the two sets. Recorded: neither (a) nor (b).
+
+### Cycle 2, read (12:25, 44 auctions we took part in with the restart's three excluded, 592 controls with finals; needed 40 and 100)
+
+- Below half the low: ours 1 of 44 (2.3%; 8.3% with the three restart losses, all of which were below half), control 15.7% (93 of 592).
+- Difference 13.4 points, 95% interval by round 5.6 to 19.8 (21 of our rounds, 55 control rounds; only 1 of our 21 rounds had a cheap ending).
+- The rule: "15 points or more and an interval that excludes 0" is **not met** (13.4 points); "within 10 points" is not met either. So: **continue to 80 auctions, then decide**. No parameter changed, no stop.
+- Reading beside the rule (not a decision): the interval excludes 0 and taking part does look like it removes cheap endings. Matched on the time left when first seen, it was 1 of 36 against 32% (the earlier note). As agreed with the user, this rule says nothing about profit. The step-up strategy has earned money, so a "stop" from this rule needs the user's word.
