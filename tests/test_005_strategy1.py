@@ -1427,4 +1427,49 @@ class OverlapYields(Overlap):
         h.clock.value += 2; self.assertTrue(c._quick_yields())
 
 
+class BidThrottle(Base):
+    """EA refuses bids for load (426, 429, 5xx): bidding pauses, the runtime keeps running."""
+    def test_a_refused_bid_holds_all_bids_and_the_next_round_waits(self):
+        h = self.make(3, step_up=(0.5,), interleave=True, denial_pause=0); c = h.controller
+        h.ea.bid_modes = {r['trade_id']: 'throttled' for r in h.ea.rows}
+        c._acquire()
+        self.assertEqual(len(h.calls('bid')), 1, 'the first refusal ends the round')
+        self.assertEqual(h.metrics('BID_THROTTLED')[-1]['pause'], 60.)
+        self.assertEqual(c._acquisition_blocked(), 'BID_THROTTLED')
+        h.clock.value = c.bid_hold_until-1-h.clock.clock()+h.clock.value; self.assertEqual(c._acquisition_blocked(), 'BID_THROTTLED')
+        h.clock.value += 2; self.assertNotEqual(c._acquisition_blocked(), 'BID_THROTTLED')
+
+    def test_the_pause_doubles_to_its_limit_and_restarts_after_an_accepted_bid(self):
+        h = self.make(3, step_up=(0.5,)); c = h.controller; pauses = []
+        for _ in range(7):
+            c.bid_hold_until = 0.
+            t = h.ea.rows[0]; c._refuse_next = None
+            h.ea.bid_modes = {r['trade_id']: 'throttled' for r in h.ea.rows}
+            before = len(h.metrics('BID_THROTTLED')); c._acquire(); self.reset_phase(h)
+            if len(h.metrics('BID_THROTTLED')) > before: pauses.append(h.metrics('BID_THROTTLED')[-1]['pause'])
+        self.assertEqual(pauses, [60., 120., 240.])
+        c.bid_pause = 900.; c.bid_hold_until = 0.; h.ea.bid_modes = {}
+        add_rows(h, 700, 1); self.reset_phase(h); c._acquire()
+        self.assertEqual(c.bid_pause, 60.)
+
+    def test_the_supervisor_does_not_stop_on_refused_bids(self):
+        from fc_access.controller_v1.semantic import SemanticHealth
+        clock = [0.]; s = SemanticHealth(clock=lambda: clock[0])
+        base = dict(kind='native_result', operation='bid', local=False, read=False, success=False, market_race=False, no_credit=False,
+                    error='service_failed', service_status=521, wire_statuses=[521], receipt_verdict='UNCONFIRMED', requested=0, returned=0,
+                    diagnostic_records=1)
+        ok = dict(base, operation='status_batch', read=True, success=True, service_status=200, wire_statuses=[200], receipt_verdict=None, requested=1, returned=1)
+        for code in (521, 512, 426, 429, 521, 521):
+            s.observe(ok); s.observe(dict(base, wire_statuses=[code], service_status=code))
+        self.assertIsNone(s.reason); self.assertEqual(s.bid_throttles, 6)
+        for _ in range(4):
+            s.observe(dict(base)); s.observe(dict(kind='batch_result', state='MANAGING', confirmed=0, uncertain=1))
+        self.assertIsNone(s.reason, 'a refused probe in a round is not an unconfirmed acquisition')
+        for _ in range(3): s.observe(dict(kind='batch_result', state='MANAGING', confirmed=0, uncertain=1))
+        self.assertEqual(s.reason, 'PERSISTENT_UNCONFIRMED_ACQUISITION', 'uncertain attempts without a refusal still stop the runtime')
+        s2 = SemanticHealth(clock=lambda: clock[0])
+        for _ in range(3): s2.observe(dict(base, wire_statuses=[461], service_status=403))
+        self.assertEqual(s2.reason, 'PERSISTENT_WRITE_FAILURE', 'a denial streak still counts as a write failure')
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

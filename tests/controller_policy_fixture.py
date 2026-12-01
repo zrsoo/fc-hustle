@@ -157,6 +157,15 @@ class SyntheticEA:
                     native_error_name=None,native_item_count=0,matching_item_count=0,input_stale=False,
                     before_bid_state=before,auction=None)
                 return v
+            if mode=='throttled':
+                # Shape of the live EA refusal for load (2026-12-01 19:30): 521, nothing confirmed.
+                v.update(success=False,error='service_failed',status=521);v['network'][0]['status']=521
+                v['receipt']=dict(schema=1,verdict='UNCONFIRMED',reason='EMPTY_NATIVE_ITEMS',
+                    wire_trade_id=row['trade_id'],wire_amount=p['amount'],wire_identity_matches=True,wire_amount_matches=True,
+                    wire_item_count=None,wire_error_code=None,native_success=False,native_error_code=521,
+                    native_error_name=None,native_item_count=0,matching_item_count=0,input_stale=False,
+                    before_bid_state=before,auction=None)
+                return v
             if mode=='no_credit':
                 # Shape of the live EA insufficient-coins answer: wire 470, service 403.
                 v.update(success=False,error='ambiguous_network',status=403);v['network'][0]['status']=470

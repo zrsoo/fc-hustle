@@ -199,3 +199,7 @@ Fix, three parts, applied together: (1) no short round while a verified win has 
 Expected effect: fewer searches and openings per hour than now, wins listed sooner. Cycle 6's measurement window restarts at the relaunch that carries this (note "cycle 6c"); the rule and sample sizes are unchanged. The 6b window (about 0.4 trading hours, all "on", no late loss) is dropped and not used in the decision.
 
 Addendum (19:34): at 19:30 the bot stopped on PERSISTENT_WRITE_FAILURE (EA answered 521 to three rebids in 8 s while reads worked). That ended the 6b window at 0.53 trading hours; it is dropped as said above. The fix goes in with the relaunch.
+
+### Bid throttle handling (19:37)
+
+At 19:30:02 EA began answering bids with 521, then (after the 19:32 relaunch) 512, 426 and 429, while reads kept working. The watchdog counted three in a row as a write failure and stopped both runs. The code treated a load refusal of a search as a throttle but not one of a bid. Change: such a bid refusal (426, 429, 5xx) pauses all bids for 60 s, doubling to 900 s while the next try is refused, restarts at 60 s after an accepted bid, and is not a write failure. Bids with an unknown result are still never replayed. Not a research change; cycles 3 and 6 are unaffected except that the pause is not trading time.

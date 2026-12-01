@@ -119,6 +119,9 @@ class SemanticHealth:
         # sustained load EA also answered 512, 426 and 521, live 2026-11-23). The
         # controller pauses searching; a throttle is neither a read failure nor progress.
         self.search_throttles = 0
+        # Bids refused the same way (live 2026-12-01 19:30: 521, 512, 426, 429 in a row while
+        # reads worked). The controller pauses bidding and tries one again after a pause.
+        self.bid_throttles = self.round_throttles = 0
         self.credit_rejections = 0
         self.reason = None
 
@@ -149,6 +152,8 @@ class SemanticHealth:
                     self.missing_statuses = self.missing_statuses + 1 if success and message['requested'] and not message['returned'] else 0
             elif message.get('no_credit') is True:
                 self.credit_rejections += 1
+            elif message['operation'] == 'bid' and not success and search_refused(message['wire_statuses']):
+                self.bid_throttles += 1; self.round_throttles += 1
             elif message['receipt_verdict'] != 'REJECTED' and message.get('market_race') is not True:
                 # An ordinary proven rejection is an account outcome. Other
                 # failed writes remain unknown; no effect or refund is inferred.
@@ -181,7 +186,8 @@ class SemanticHealth:
                 self.confirmed += message['confirmed']
                 self.unconfirmed_attempts = 0
             else:
-                self.unconfirmed_attempts += message['uncertain']
+                self.unconfirmed_attempts += max(0, message['uncertain']-self.round_throttles)
+            self.round_throttles = 0
         self.check()
 
     def check(self):
@@ -229,4 +235,4 @@ class SemanticHealth:
                     helper_failures=self.helper_failures,
                     diagnostic_failures=self.diagnostic_failures,
                     unconfirmed_attempts=self.unconfirmed_attempts, confirmed=self.confirmed, batches=self.batches,
-                    search_throttles=self.search_throttles, credit_rejections=self.credit_rejections)
+                    search_throttles=self.search_throttles, bid_throttles=self.bid_throttles, credit_rejections=self.credit_rejections)

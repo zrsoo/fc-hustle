@@ -26,6 +26,7 @@ from .config import ControllerConfig
 from .executor import SerializedExecutor
 from .journal import BatchJournal
 from .collector import below
+from .semantic import search_refused
 
 
 SAFE_ERRORS = {'ValueError','TypeError','KeyError','RuntimeError','TimeoutError','OSError','IndexError',
@@ -48,6 +49,9 @@ STEP_UP_SELECT = 6
 # QUICK_BIDS auctions and drops them if it is already slow (6 requests, 2 s each).
 OVERLAP_MIN = 26.
 QUICK_BIDS = 2
+# Pause after EA refuses a bid for load (426, 429, 5xx): doubles from the first to the last
+# while every try is refused, and starts again after an accepted one.
+BID_THROTTLE_PAUSE = (60., 900.)
 QUICK_YIELD_WIN = 300.
 QUICK_YIELD_LATE = 600.
 QUICK_IDLE = 45.
@@ -124,6 +128,8 @@ class Controller:
         # Auctions a status read refused (not selected again until then), no short round before
         # quick_hold, and since when a verified win waits for listing.
         self.refused={};self.quick_hold=0.;self.win_since=None
+        # Bids EA refused for load: until when no bid is sent, and the next pause.
+        self.bid_hold_until=0.;self.bid_pause=BID_THROTTLE_PAUSE[0]
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
         self.lock=store.controller_lock
         if not self.lock.acquire(blocking=False):raise RuntimeError('controller_step_already_running')
@@ -599,6 +605,8 @@ class Controller:
     def _bid(self, bid, candidate, read_id, row, kind):
         self.store.require_supervision()
         j=self.journal;self.credit_held_now=None
+        if self.clock()<self.bid_hold_until:
+            j.metric(bid,'BID_HELD',target=candidate['target'],reason='BID_THROTTLED',bid_kind=kind);return None
         try:
             rules=self.market.latest.get(CardKey(candidate['target']['definition_id']))
             rules=self.market.loaded[rules] if rules else self.market.load(key=CardKey(candidate['target']['definition_id']))
@@ -638,6 +646,11 @@ class Controller:
         elif result['outcome']=='REJECTED' and self.market is not self.prices:
             self._recheck_rules(bid,candidate,row,amount,minimum)
         receipt=result.get('receipt') or {}
+        if result['outcome']=='ACKNOWLEDGED':self.bid_pause=BID_THROTTLE_PAUSE[0]
+        elif result['outcome']=='UNKNOWN' and search_refused((receipt.get('native_error_code'),)):
+            self.bid_hold_until=self.clock()+self.bid_pause
+            j.metric(bid,'BID_THROTTLED',status=receipt['native_error_code'],pause=self.bid_pause)
+            self.bid_pause=min(2*self.bid_pause,BID_THROTTLE_PAUSE[1])
         j.metric(bid,'BID',command_id=cid,target=candidate['target'],amount=amount,cap=candidate['cap'],
                  observation_age=(stamp(returned)-stamp(self._observation_at(read_id))).total_seconds(),
                  returned_at=returned,outcome=result['outcome'],bid_kind=kind,reason=result.get('reason'),
@@ -1020,7 +1033,7 @@ class Controller:
 
     def _idle_for_monitor(self):
         """No opening bids can be sent now: a denial block, a search pause, coins short or a drain."""
-        return bool(self.denial_wave or self.clock()<self.search_hold_until or self.coins_short or
+        return bool(self.denial_wave or self.clock()<max(self.search_hold_until,self.bid_hold_until) or self.coins_short or
                     not self.monitor.recipe['trading'])
 
     def _answer_end(self):
@@ -1060,6 +1073,7 @@ class Controller:
         if self.config.relist_only:return 'RELIST_ONLY'
         if self.monitor and not self.monitor.recipe['trading']:return 'DRAIN'
         if now<self.search_hold_until:return 'SEARCH_THROTTLED'
+        if now<self.bid_hold_until:return 'BID_THROTTLED'
         if now<self.denial_hold_until:return 'DENIAL_BURST'
         if self.config.search_budget and self.searches_last_hour()>=self.config.search_budget:return 'SEARCH_BUDGET'
         if self.config.low_credit_hold and self.credit_view is not None and self.credit_view[0]<=self.config.entry_threshold:
@@ -1092,6 +1106,7 @@ class Controller:
             self.monitor.load_recipe()
             if not self.monitor.recipe['trading']:reasons.append(('DRAIN',30.))
         if now<self.search_hold_until:reasons.append(('SEARCH_THROTTLED',self.search_hold_until-now))
+        if now<self.bid_hold_until:reasons.append(('BID_THROTTLED',self.bid_hold_until-now))
         if now<self.denial_hold_until:reasons.append(('DENIAL_BURST',self.denial_hold_until-now))
         if self.config.search_budget and self.searches_last_hour()>=self.config.search_budget:reasons.append(('SEARCH_BUDGET',60.))
         if (not reasons and self.config.low_credit_hold and self.credit_view is not None and
@@ -1126,7 +1141,7 @@ class Controller:
         start=self.clock();end=start+min(remaining,30)
         # Relist-only keeps the full market data collection (searches, never bids).
         if self.monitor is not None:
-            self.monitor.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'})
+            self.monitor.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'} and self.clock()>=self.bid_hold_until)
         elif self.collector is not None:
             self.collector.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'})
         elif reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'}:self._collect_market(bid,end-3)
@@ -1278,7 +1293,7 @@ class Controller:
                     soonest=self._soonest_end()
                     if self.monitor and soonest is None and self._idle_for_monitor():
                         # Nothing live can still be answered (all past our cap): use the hold fully.
-                        self.monitor.run(bid,self.clock()+MONITOR_SLICE,searches=self.clock()>=self.search_hold_until and not(
+                        self.monitor.run(bid,self.clock()+MONITOR_SLICE,searches=self.clock()>=max(self.search_hold_until,self.bid_hold_until) and not(
                             self.config.search_budget and self.searches_last_hour()>=self.config.search_budget))
                     elif self.monitor and (soonest is None or soonest>8):self.monitor.quick(bid)
                     elif self.holdout and not self.monitor:self.holdout.step()
