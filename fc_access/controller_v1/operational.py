@@ -358,6 +358,7 @@ def main(argv=None):
     parser.add_argument('--coin-reservation',action='store_true',help='admit auctions only if spendable coins cover their cap')
     parser.add_argument('--interleave',action='store_true',help='acquire and maintain in quiet windows while managing')
     parser.add_argument('--watch-reserve',type=int,default=1,help='clear lost watch-list entries while fewer slots are free')
+    parser.add_argument('--bid-styles',default='',help='ways to raise a bid, drawn per auction: step,ladder,cap')
     parser.add_argument('--overlap',action='store_true',help='short rounds during bidding wars, alternating by half hour')
     parser.add_argument('--walk-low',action='store_true',help='price cards from a walk when a quote page is full')
     parser.add_argument('--modes',action='store_true',help='runtime switch between trading and monitoring (with --step-up)')

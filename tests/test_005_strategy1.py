@@ -1472,4 +1472,74 @@ class BidThrottle(Base):
         self.assertEqual(s2.reason, 'PERSISTENT_WRITE_FAILURE', 'a denial streak still counts as a write failure')
 
 
+class BidStyles(Base):
+    """Ways to raise a bid (config.bid_styles): step, ladder, cap."""
+    def live(self, style, **values):
+        h = self.make(1, step_up=(0.5,), bid_styles=(style,), interleave=True, **values)
+        for r in h.ea.rows: r['expires'] = 100
+        return h
+
+    def rebid(self, h, current, expires=30):
+        row = h.ea.rows[0]; row.update(bid_state='outbid', current_bid=current, expires=expires)
+        n = len(h.calls('bid')); h.controller.step(); h.controller.step()
+        out = [c['command']['params'] for c in h.calls('bid')[n:]]
+        return out[0] if out else None
+
+    def opening(self, h):
+        h.controller._acquire()
+        return h.calls('bid')[0]['command']['params']
+
+    def test_step_is_the_default_and_bids_the_minimum(self):
+        for h in (self.make(1, step_up=(0.5,)), self.live('step')):
+            b = self.opening(h); self.assertEqual(b['amount'], b['minimum'])
+            self.assertEqual(h.metrics('BID')[0]['style'], 'step')
+
+    def test_cap_goes_straight_to_the_cap_on_a_legal_tick(self):
+        h = self.live('cap'); b = self.opening(h)
+        self.assertGreater(b['amount'], b['minimum']); self.assertLessEqual(b['amount'], b['cap'])
+        self.assertEqual(b['amount'], b['cap']//100*100)
+        self.assertEqual(h.metrics('BID')[0]['style'], 'cap')
+
+    def test_the_ladder_opens_at_half_the_cap_and_climbs_to_it(self):
+        h = self.live('ladder'); b = self.opening(h); cap = b['cap']
+        self.assertEqual(b['amount'], int(cap*.5)//100*100 if cap*.5 >= 1000 else int(cap*.5)//50*50)
+        self.assertLess(b['amount'], cap)
+        second = self.rebid(h, b['amount']+100)
+        self.assertGreater(second['amount'], second['minimum'])
+        self.assertEqual(second['amount'], int(cap*.75)//100*100 if cap*.75 >= 1000 else int(cap*.75)//50*50)
+        third = self.rebid(h, second['amount']+100)
+        self.assertEqual(third['amount'], cap//100*100)
+        self.assertIsNone(self.rebid(h, third['amount']+100), 'outbid above our cap: no more bids')
+
+    def test_a_rung_equal_to_the_minimum_is_used(self):
+        h = self.live('ladder'); c = h.controller
+        class Rules:
+            floor = staticmethod(lambda n: n//100*100)
+        row = dict(buy_now_price=0); cand = dict(cap=4000, target={'trade_id': 'x'})
+        c.config = replace(c.config, bid_styles=('ladder',))
+        self.assertEqual(c._styled_bid(2000, cand, row, Rules), 2000)
+        self.assertEqual(c._styled_bid(2100, cand, row, Rules), 3000)
+        self.assertEqual(c._styled_bid(3100, cand, row, Rules), 4000)
+        self.assertEqual(c._styled_bid(4000, cand, row, Rules), 4000)
+
+    def test_the_style_is_fixed_by_the_trade_id_and_spread_over_all_three(self):
+        from fc_access.controller_v1.controller import bid_style
+        styles = ('step', 'ladder', 'cap')
+        seen = [bid_style(f'trade:{i}', styles) for i in range(3000)]
+        self.assertEqual(seen, [bid_style(f'trade:{i}', styles) for i in range(3000)])
+        for s in styles: self.assertGreater(seen.count(s), 850)
+
+    def test_a_closed_auction_records_its_style(self):
+        h = self.live('cap'); self.opening(h)
+        row = h.ea.rows[0]; row.update(trade_state='closed', bid_state='outbid', current_bid=99999, expires=-1)
+        h.controller.step(); h.controller.step()
+        self.assertEqual(h.metrics('AUCTION_CLOSED')[-1]['style'], 'cap')
+
+    def test_invalid_styles_are_refused(self):
+        for bad in (dict(bid_styles=('jump',), step_up=(0.5,)), dict(bid_styles=('step', 'step'), step_up=(0.5,)),
+                    dict(bid_styles=('cap',)), dict(bid_styles=['cap'], step_up=(0.5,))):
+            with self.assertRaises(ValueError): ControllerConfig(**bad)
+        ControllerConfig(bid_styles=('step', 'ladder', 'cap'), step_up=(0.5,))
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

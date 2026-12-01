@@ -170,3 +170,20 @@ if C6:
         n=len(cl[k]); lost=[v for v in cl[k] if v['outcome']=='LOST' and v['final_price']<v['cap']]
         print('cycle6 overlap',nm,'trading h %.2f'%(tr[k]/3600),'accepted openings',acc[k],'per trading h %.1f'%(acc[k]/max(1e-9,tr[k]/3600)),'closed',n,'lost below cap (not a tie)',len(lost),'wins',sum(v['outcome']=='WON' for v in cl[k]),'mean profit per closed %.0f'%(sum(.95*v['resale_price']-v['final_price'] for v in cl[k] if v['outcome']=='WON')/max(1,n)))
     print('cycle6 quick rounds',quick,'| skipped QUICK_LATE',sum(1 for x in M['INITIAL_SKIPPED'] if x['reason']=='QUICK_LATE' and x['at']>=S6))
+
+# cycle 7: ways to raise a bid, auctions whose first bid is after its launch
+C7=None
+try:
+    L7=[json.loads(x) for x in open('C:/hustle/fc-hustle/private-captures/controller-v1/local-monitor/launches.jsonl',encoding='utf-8')]
+    C7=next(r['at'] for r in L7 if r.get('state')=='spawned' and 'cycle 7' in r.get('note',''))
+except (OSError,StopIteration,ValueError): pass
+if C7:
+    F7={}; N7=collections.Counter(); D7=collections.Counter()
+    for v in sorted(B,key=lambda q:q['at']):
+        if v['at']<C7: continue
+        F7.setdefault(v['target']['trade_id'],v['at'])
+        (N7 if v['outcome']=='ACKNOWLEDGED' else D7)[v.get('style')]+=1
+    for sty in('step','ladder','cap'):
+        z=[v for v in M['AUCTION_CLOSED'] if v['at']>=C7 and v['target']['trade_id'] in F7 and v.get('style')==sty]
+        w=[v for v in z if v['outcome']=='WON']; pr=sum(.95*v['resale_price']-v['final_price'] for v in w); nb=sum(v['bids']-v['unconfirmed'] for v in z)
+        print('cycle7',sty,'closed',len(z),'won',len(w),'bids accepted on them',nb,'profit at lows',round(pr),'per accepted bid %.0f'%(pr/nb) if nb else '-','per closed %.0f'%(pr/len(z)) if z else '-','paid/low',[round(v['final_price']/v['resale_price'],2) for v in w],'lost above cap',sum(v['above_cap'] for v in z if v['outcome']!='WON'),'| all accepted bids',N7[sty],'not accepted',D7[sty])

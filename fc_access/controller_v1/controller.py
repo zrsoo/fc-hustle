@@ -76,6 +76,15 @@ def error_code(error):
     return f'{name}:{text}' if re.fullmatch(r'[a-z0-9_]{1,64}',text) else name
 
 
+# How an auction's bids are raised (config.bid_styles, ledger cycle 7): by the next increment,
+# by rungs at these shares of our cap, or straight to the cap. Fixed by the trade id.
+LADDER_RUNGS = (0.5, 0.75, 1.0)
+
+
+def bid_style(trade_id, styles):
+    return styles[zlib.crc32(('style'+trade_id).encode())%len(styles)] if styles else 'step'
+
+
 def step_up_arm(trade_id, shares):
     """The cap share of this auction: fixed by its trade id, so a retry keeps it."""
     return shares[zlib.crc32(trade_id.encode())%len(shares)]
@@ -616,6 +625,7 @@ class Controller:
                 return None
             minimum=amount
             if self.config.bid_at_cap:amount=self._cap_bid(minimum,candidate['cap'],row,rules)
+            elif self.config.bid_styles:amount=self._styled_bid(minimum,candidate,row,rules)
             retry_of=candidate.get('retry_of') if kind=='initial' else None
             if j.attempted(candidate['target'],kind,amount=amount,read_id=read_id,retry_of=retry_of):return None
             if self.credit_gate:
@@ -655,7 +665,7 @@ class Controller:
                  observation_age=(stamp(returned)-stamp(self._observation_at(read_id))).total_seconds(),
                  returned_at=returned,outcome=result['outcome'],bid_kind=kind,reason=result.get('reason'),
                  native_error=receipt.get('native_error_name') or receipt.get('native_error_code'),
-                 receipt_reason=receipt.get('reason'),retry_of=candidate.get('retry_of') if kind=='initial' else None)
+                 receipt_reason=receipt.get('reason'),style=bid_style(candidate['target']['trade_id'],self.config.bid_styles),retry_of=candidate.get('retry_of') if kind=='initial' else None)
         self.hold_reasons.pop(candidate['target']['trade_id'],None)
         return candidate,cid,returned
 
@@ -806,7 +816,7 @@ class Controller:
             "SELECT body,state FROM c4_attempts WHERE json_extract(body,'$.params.target.trade_id')=?",(trade,))]
         accepted=[a for a,s in bids if s=='ACKNOWLEDGED']
         self.journal.metric(bid,'AUCTION_CLOSED',target=member['target'],outcome=outcome,cap=member.get('cap'),
-            arm=member.get('arm'),resale_price=member.get('resale_price'),
+            arm=member.get('arm'),style=bid_style(trade,self.config.bid_styles),resale_price=member.get('resale_price'),
             final_price=row.get('current_bid'),above_cap=(row.get('current_bid') or 0)>(member.get('cap') or 0),
             our_last_bid=max(accepted) if accepted else None,bids=len(bids),
             unconfirmed=sum(1 for _,s in bids if s=='UNKNOWN'),
@@ -990,6 +1000,16 @@ class Controller:
             below=rules.floor(row['buy_now_price']-1)
             top=min(top,below) if top and below else None
         return top if top and top>=minimum else minimum
+
+    def _styled_bid(self, minimum, candidate, row, rules):
+        """The next bid of this auction's style: a legal tick from the minimum up to our cap."""
+        style=bid_style(candidate['target']['trade_id'],self.config.bid_styles);cap=candidate['cap']
+        if style=='cap':return self._cap_bid(minimum,cap,row,rules)
+        if style!='ladder':return minimum
+        for share in LADDER_RUNGS:
+            # The first rung at or above what we have to bid now.
+            if (rules.floor(int(cap*share)) or 0)>=minimum:return self._cap_bid(minimum,int(cap*share),row,rules)
+        return minimum
 
     def _mark_priced_out(self, bid, member, row, amount):
         trade=member['target']['trade_id']
