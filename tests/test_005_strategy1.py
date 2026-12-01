@@ -1249,4 +1249,31 @@ class Drain(Modes):
         self.assertIsNone(self.make(3, step_up=(0.5,)).controller.monitor)
 
 
+class MonitorInABlock(Modes):
+    """A live auction past our cap must not stop the collection of a blocked bot."""
+    def test_collects_while_only_priced_out_auctions_are_live(self):
+        h, m = self.live(); c = h.controller; c._acquire()
+        self.deny(h); c.denial_wave = dict(rounds=1, denials=2, started=0., started_at='x', interval=120.)
+        for r in h.ea.rows: r.update(expires=100)
+        for t in h.controller.journal.members(): h.controller.priced_out.add(t['target']['trade_id'])
+        before = len(h.metrics('MONITOR'))
+        for r in h.ea.rows:
+            if any(r['trade_id'] == t['target']['trade_id'] for t in c.journal.members()): r.update(bid_state='outbid', current_bid=9000)
+        c.step()
+        self.assertGreater(len(h.metrics('MONITOR')), before)
+
+    def test_a_live_auction_that_can_be_answered_is_not_interrupted_by_a_slice(self):
+        h, m = self.live(); c = h.controller; c._acquire()
+        c.denial_wave = dict(rounds=1, denials=2, started=0., started_at='x', interval=120.)
+        for r in h.ea.rows: r.update(bid_state='highest', expires=60)
+        c.monitor.run = lambda *a, **k: self.fail('a slice must not run while an auction can be answered')
+        c.step()
+
+    def test_outside_a_block_no_slice_runs(self):
+        h, m = self.live(); c = h.controller; c._acquire()
+        for t in c.journal.members(): c.priced_out.add(t['target']['trade_id'])
+        c.monitor.run = lambda *a, **k: self.fail('no hold: the bot should be acquiring')
+        c._manage()
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

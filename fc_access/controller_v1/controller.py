@@ -45,6 +45,8 @@ STEP_UP_SELECT = 6
 # A walked low is used for this long, and a walk takes at most this many searches.
 WALK_FRESH = 1800.
 WALK_STEPS = 3
+# Seconds of monitoring per managing cycle when every live auction is past our cap.
+MONITOR_SLICE = 8.
 # ...and answers a rival only inside this many seconds of the end: a bid there puts
 # the clock back to ~30 s, while an earlier one only raises the price.
 STEP_UP_REBID_LEFT = 45.
@@ -960,6 +962,11 @@ class Controller:
         return (m['state']=='ACTIVE' and row.get('bid_state')=='outbid' and
                 type(row.get('current_bid')) is int and row['current_bid']>=m['cap'])
 
+    def _idle_for_monitor(self):
+        """No opening bids can be sent now: a denial block, a search pause, coins short or a drain."""
+        return bool(self.denial_wave or self.clock()<self.search_hold_until or self.coins_short or
+                    not self.monitor.recipe['trading'])
+
     def _soonest_end(self):
         """Seconds until the soonest live tracked auction we can still act on ends
         (None if none). Auctions priced out of our cap do not count; with
@@ -1201,7 +1208,11 @@ class Controller:
                 # A quiet cycle (nothing to answer) has room for one control-group read.
                 if not actions:
                     soonest=self._soonest_end()
-                    if self.monitor and (soonest is None or soonest>8):self.monitor.quick(bid)
+                    if self.monitor and soonest is None and self._idle_for_monitor():
+                        # Nothing live can still be answered (all past our cap): use the hold fully.
+                        self.monitor.run(bid,self.clock()+MONITOR_SLICE,searches=self.clock()>=self.search_hold_until and not(
+                            self.config.search_budget and self.searches_last_hour()>=self.config.search_budget))
+                    elif self.monitor and (soonest is None or soonest>8):self.monitor.quick(bid)
                     elif self.holdout and not self.monitor:self.holdout.step()
                 for _,m,row,read_id in sorted(actions,key=lambda a:(a[0],a[1]['target']['trade_id'])):
                     # Members can come from different batches once an unresolved
