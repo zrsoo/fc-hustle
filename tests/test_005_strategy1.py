@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 from controller_policy_fixture import Harness
@@ -1052,6 +1053,123 @@ class HoldoutGroup(Base):
         from fc_access.controller_v1.__main__ import controller_config
         c = controller_config(lm.parser().parse_args(['launch', '--step-up', '0.5', '--holdout']))
         self.assertTrue(c.holdout)
+
+
+class Modes(Base):
+    """Runtime switch between trading and monitoring (config.modes)."""
+    def live(self, count=21, recipe='', **values):
+        from fc_access.controller_v1.market_data import MarketData
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())); self.path = path
+        h = Harness(path, count); self.addCleanup(h.close)
+        m = MarketData(path/'market.sqlite3'); self.addCleanup(m.close)
+        h.config = replace(h.config, step_up=(0.5,), holdout=True, modes=True, recipe=recipe, interleave=True,
+                           entry_threshold=0, low_credit_hold=True, max_auction_seconds=1200, min_seconds_left=15, **values)
+        h.controller = Controller(h.store, h.adapter, h.cache, config=h.config, ids=h.ids, clock=h.clock.clock, sleep=h.clock.sleep, market=m)
+        h.controller.resume()
+        for r in h.ea.rows: r['expires'] = 60
+        return h, m
+
+    def deny(self, h, on=True):
+        h.ea.bid_modes = {r['trade_id']: 'denied' for r in h.ea.rows} if on else {}
+
+    def modes(self, m):
+        return [x[1:] for x in m.db.execute('SELECT at,mode,cause FROM mode_v1 ORDER BY at')]
+
+    def test_two_denials_in_a_row_start_a_block_and_an_acceptance_ends_it(self):
+        h, m = self.live(); self.deny(h); c = h.controller
+        c._acquire()
+        self.assertEqual(c.denial_wave['denials'], 2); self.assertEqual(self.modes(m)[-1], ('monitoring', 'OPENING_DENIED'))
+        self.reset_phase(h); self.deny(h, False)
+        c.denial_hold_until = 0; c._acquire()
+        self.assertIsNone(c.denial_wave); self.assertEqual(self.modes(m)[-1], ('trading', 'OPENING_ACCEPTED'))
+
+    def test_one_denial_is_not_a_block(self):
+        h, m = self.live(1); self.deny(h); h.controller._acquire()
+        self.assertIsNone(h.controller.denial_wave); self.assertEqual(h.controller.denied_run, 1)
+        self.assertEqual(h.controller.denial_hold_until, 0.)
+
+    def test_in_a_block_each_try_is_one_real_bid_at_the_drawn_interval(self):
+        h, m = self.live(); self.deny(h); c = h.controller
+        c._acquire(); interval = c.denial_wave['interval']
+        self.assertIn(interval, (120., 480.)); n = len(h.calls('bid'))
+        self.assertAlmostEqual(c.denial_hold_until-h.clock.clock(), interval, delta=30)
+        self.reset_phase(h); c.denial_hold_until = 0; c._acquire()
+        self.assertEqual(len(h.calls('bid')), n+1, 'one probe')
+        self.assertEqual(c.denial_wave['interval'], interval, 'drawn once per block')
+
+    def test_a_hold_collects_by_recipe_and_never_bids(self):
+        h, m = self.live(); self.deny(h); c = h.controller
+        c._acquire(); self.reset_phase(h); n = len(h.calls('bid'))
+        c.low_credit_maintenance = h.clock.clock()  # maintenance is due later, not now
+        self.assertTrue(c._acquisition_hold()); self.assertEqual(len(h.calls('bid')), n)
+        self.assertTrue(h.metrics('MONITOR'))
+        self.assertTrue([x for x in h.calls('search') if x['command']['params']['purpose'] == 'discovery'])
+
+    def test_no_search_when_searches_are_refused(self):
+        h, m = self.live(); c = h.controller
+        c.search_hold_until = h.clock.clock()+900
+        c.low_credit_maintenance = h.clock.clock()
+        before = len(h.calls('search')); self.assertTrue(c._acquisition_hold())
+        self.assertEqual(len(h.calls('search')), before)
+
+    def test_the_recipe_is_read_again_when_it_changes_and_a_bad_one_changes_nothing(self):
+        import os
+        h, m = self.live(); f = self.path/'recipe.json'; h.config = replace(h.config, recipe=str(f)); h.controller.config = h.config
+        mon = h.controller.monitor
+        mon.load_recipe(); self.assertTrue(mon.recipe['ladder'])               # no file yet: default
+        f.write_text('{"ladder": false, "searches_per_hour": 7}'); mon.load_recipe()
+        self.assertEqual((mon.recipe['ladder'], mon.recipe['searches_per_hour']), (False, 7))
+        for k, bad in enumerate(('{"ladder": 1}', '{"unknown": true}', 'not json', '{"searches_per_hour": -1}')):
+            f.write_text(bad); os.utime(f, ns=(10**18+k*10**9, 10**18+k*10**9)); mon.load_recipe()
+            self.assertEqual(mon.recipe['ladder'], False, bad)
+        self.assertEqual(len(h.metrics('RECIPE_INVALID')), 4)
+
+    def test_monitoring_searches_stay_inside_their_own_cap(self):
+        h, m = self.live(search_budget=250); mon = h.controller.monitor
+        mon.recipe['searches_per_hour'] = 5
+        self.assertTrue(mon.allow(5)); mon.searched = [h.clock.clock()]*3
+        self.assertFalse(mon.allow(5)); self.assertTrue(mon.allow(2))
+        mon.searched = []; mon.recipe['searches_per_hour'] = 1000
+        self.assertTrue(mon.allow(170)); self.assertFalse(mon.allow(171), 'leaves 80 of the 250 to trading')
+
+    def test_a_live_auction_comes_first(self):
+        h, m = self.live(1); c = h.controller; c._acquire()
+        h.ea.rows[0].update(bid_state='outbid', current_bid=1000, expires=5)
+        reads = len(h.calls('search'))
+        c.monitor.quick = lambda bid: self.fail('monitoring must not run ahead of a live auction that needs an answer')
+        c.step()
+        self.assertEqual(h.calls('bid')[-1]['command']['params']['amount'], 1100)
+        self.assertEqual(len(h.calls('search')), reads)
+
+    def test_mode_flag_needs_the_step_up_test_and_is_off_by_default(self):
+        self.assertFalse(ControllerConfig().modes)
+        for bad in (dict(modes=True), dict(modes=True, step_up=(0.5,), collect=True), dict(modes=1, step_up=(0.5,)), dict(recipe=3)):
+            with self.assertRaises(ValueError): ControllerConfig(**bad)
+        from fc_access.controller_v1 import local_monitor as lm
+        from fc_access.controller_v1.__main__ import controller_config
+        c = controller_config(lm.parser().parse_args(['launch', '--step-up', '0.5', '--modes', '--recipe', 'x.json']))
+        self.assertEqual((c.modes, c.recipe), (True, 'x.json'))
+        h = self.make(3, step_up=(0.5,), interleave=True)
+        self.assertIsNone(h.controller.monitor)
+
+    def test_without_modes_the_old_escalating_pauses_stay(self):
+        h = self.make(3, step_up=(0.5,)); h.ea.bid_modes = {r['trade_id']: 'denied' for r in h.ea.rows}
+        h.controller._acquire()
+        self.assertNotIn('interval', h.controller.denial_wave)
+
+    def test_a_long_block_is_no_fault_in_modes(self):
+        import io, types
+        from fc_access.controller_v1 import watchdog as w
+        for flag, window in ((True, 43200.), (False, 7200)):
+            made = []
+            real = w.SemanticHealth
+            def spy(limits, **kw):
+                made.append(limits); return real(limits, **kw)
+            folder = self.enterContext(tempfile.TemporaryDirectory())
+            with unittest.mock.patch.object(w, 'SemanticHealth', spy):
+                try: w.supervise(types.SimpleNamespace(database=str(Path(folder)/'x.sqlite'), modes=flag), target=None, output=io.StringIO())
+                except Exception: pass
+            self.assertEqual(made[-1].denial_window, window)
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)

@@ -182,6 +182,8 @@ def launch(a, p=None):
     if a.bid_at_cap: service += ['--bid-at-cap']
     if a.step_up: service += ['--step-up', a.step_up]
     if a.holdout: service += ['--holdout']
+    if a.modes: service += ['--modes']
+    if a.recipe: service += ['--recipe', a.recipe]
     if a.rank_bands: service += ['--rank-bands']
     if a.stored_price_rules: service += ['--stored-price-rules']
     service += ['--min-seconds-left', str(a.min_seconds_left)]
@@ -198,7 +200,7 @@ def launch(a, p=None):
                   auth_measure=a.auth_measure, margin=a.margin, list_markup=a.list_markup, bands=a.bands,
                   max_auction_seconds=a.max_auction_seconds, search_budget=a.search_budget,
                   low_credit_hold=a.low_credit_hold, coin_reservation=a.coin_reservation,
-                  interleave=a.interleave, watch_reserve=a.watch_reserve, bid_at_cap=a.bid_at_cap, step_up=a.step_up, holdout=a.holdout,
+                  interleave=a.interleave, watch_reserve=a.watch_reserve, bid_at_cap=a.bid_at_cap, step_up=a.step_up, holdout=a.holdout, modes=a.modes, recipe=a.recipe,
                   rank_bands=a.rank_bands, stored_price_rules=a.stored_price_rules,
                   min_seconds_left=a.min_seconds_left, relist_interval=a.relist_interval,
                   quote_max_age=a.quote_max_age, market_budget=a.market_budget,
@@ -434,7 +436,7 @@ def summarize(p, events=15):
     samples = lines(p['monitor']/f'samples-{generation}.jsonl')
     incidents = [i for i in lines(p['incidents']) if i['generation'] == generation]
     first = lines(p['launches'])[0]['at']
-    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
+    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'modes', 'recipe', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
                trading=dict(this_run=trading(p['base'], launch_row['at']), since_first_launch=trading(p['base'], first),
                             all_time=trading(p['base'], None)),
                watcher_alive=bool(watcher_alive(p)), samples=len(samples),
@@ -542,6 +544,8 @@ def parser():
     l.add_argument('--coin-reservation', action='store_true', help='admit auctions only if spendable coins cover their cap')
     l.add_argument('--interleave', action='store_true', help='acquire and maintain in quiet windows while managing')
     l.add_argument('--watch-reserve', type=int, default=1, help='clear lost watch-list entries while fewer slots are free')
+    l.add_argument('--modes', action='store_true', help='runtime switch between trading and monitoring (with --step-up)')
+    l.add_argument('--recipe', default='', help='monitoring recipe JSON file, read again when it changes')
     l.add_argument('--holdout', action='store_true', help='read-only control group for the step-up test')
     l.add_argument('--step-up', default='',
                    help='step-up test: cap shares of the resale price, e.g. 0.5,0.65,0.8 (empty: off)')

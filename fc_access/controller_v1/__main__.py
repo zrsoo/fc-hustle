@@ -32,6 +32,7 @@ def controller_config(a):
                    interleave=bool(getattr(a,'interleave',False)),
                    watch_reserve=int(getattr(a,'watch_reserve',1) or 1),
                    holdout=bool(getattr(a,'holdout',False)),
+                   modes=bool(getattr(a,'modes',False)),recipe=str(getattr(a,'recipe','') or ''),
                    step_up=parse_shares(getattr(a,'step_up',None)),
                    bid_at_cap=bool(getattr(a,'bid_at_cap',False)),
                    rank_bands=bool(getattr(a,'rank_bands',False)),

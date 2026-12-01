@@ -96,6 +96,10 @@ class Controller:
         self.collector=Collector(self) if self.config.collect and market is not None else None
         from .holdout import Holdout
         self.holdout=Holdout(self) if self.config.holdout and market is not None else None
+        from .monitor import Monitor
+        self.monitor=Monitor(self) if self.config.modes and market is not None else None
+        # Opening bids EA denied in a row (config.modes): two start a block.
+        self.denied_run=0
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
         self.lock=store.controller_lock
         if not self.lock.acquire(blocking=False):raise RuntimeError('controller_step_already_running')
@@ -372,7 +376,9 @@ class Controller:
                     spendable-=candidate['cap']
                 c=deepcopy(candidate);c.update(selection_age=age,selection_remaining=remaining)
                 selected.append(c)
-                if len(selected)>=min(STEP_UP_SELECT if self.config.step_up else 10,50-known,watch_slots):break
+                # In a block one real candidate is enough to see whether EA accepts again.
+                probe=1 if self.config.modes and self.denial_wave else 99
+                if len(selected)>=min(STEP_UP_SELECT if self.config.step_up else 10,50-known,watch_slots,probe):break
             n_selected=len(selected)
             if self.holdout:
                 # The rest of this round's random order, and what coins did not allow.
@@ -654,6 +660,7 @@ class Controller:
         """Wait out a 461 wave in-process. A round whose opening bids were all
         denied extends the acquisition pause (doubling, capped); the first
         accepted opening bid ends the wave. Rebids and management continue."""
+        if self.config.modes:self._block(bid,denied,accepted);return
         if accepted:
             if self.denial_wave:
                 w=self.denial_wave
@@ -667,6 +674,30 @@ class Controller:
         if pause:self.denial_hold_until=max(self.denial_hold_until,self.clock()+pause)
         self.journal.metric(bid,'DENIAL_WAVE',state='ONGOING',rounds=w['rounds'],denials=w['denials'],pause=pause,
                             started_at=w['started_at'],seconds=self.clock()-w['started'])
+
+    def _block(self, bid, denied, accepted):
+        """Mode switch (config.modes): two opening bids denied in a row start a block and
+        monitoring mode; the first accepted opening bid ends it. In a block one real bid is
+        tried every probe interval, which is drawn per block so the intervals can be compared."""
+        if accepted:
+            self.denied_run=0
+            if self.denial_wave:
+                w=self.denial_wave
+                self.journal.metric(bid,'DENIAL_WAVE',state='ENDED',rounds=w['rounds'],denials=w['denials'],
+                                    interval=w['interval'],started_at=w['started_at'],seconds=self.clock()-w['started'])
+            self.denial_wave=None;self.denial_hold_until=0.
+            if self.monitor:self.monitor.set_mode('trading','OPENING_ACCEPTED')
+            return
+        if not denied:return
+        self.denied_run+=denied
+        if self.denied_run<2 and not self.denial_wave:return
+        from .monitor import probe_seconds
+        w=self.denial_wave or dict(rounds=0,denials=0,started=self.clock(),started_at=self.now().isoformat(),interval=probe_seconds())
+        w['rounds']+=1;w['denials']+=denied;self.denial_wave=w
+        self.denial_hold_until=self.clock()+w['interval']
+        self.journal.metric(bid,'DENIAL_WAVE',state='ONGOING',rounds=w['rounds'],denials=w['denials'],pause=w['interval'],
+                            interval=w['interval'],started_at=w['started_at'],seconds=self.clock()-w['started'])
+        if self.monitor:self.monitor.set_mode('monitoring','OPENING_DENIED')
 
     def _balance_metric(self, bid, credits, source):
         values=dict(credits=credits,source=source)
@@ -951,8 +982,11 @@ class Controller:
             if credits is not None and self._fitting_band(credits-self._reserved(),peek=True) is None:
                 reasons.append(('COINS_RESERVED',30.))
             elif credits is not None:self.coins_short=False
-        if not reasons:return False
+        if not reasons:
+            if self.monitor and not self.denial_wave:self.monitor.set_mode('trading','FREE')
+            return False
         reason,remaining=max(reasons,key=lambda r:r[1])
+        if self.monitor:self.monitor.set_mode('monitoring',reason)
         if any(self._needs_status(m) for m in j.members()):
             if self.last_hold_handoff!=reason:
                 self.last_hold_handoff=reason
@@ -970,7 +1004,9 @@ class Controller:
         j.metric(bid,'ACQUISITION_HOLD',reason=reason,remaining=remaining)
         start=self.clock();end=start+min(remaining,30)
         # Relist-only keeps the full market data collection (searches, never bids).
-        if self.collector is not None:
+        if self.monitor is not None:
+            self.monitor.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'})
+        elif self.collector is not None:
             self.collector.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'})
         elif reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'}:self._collect_market(bid,end-3)
         while self.clock()<end:
@@ -979,8 +1015,9 @@ class Controller:
             self.sleep(min(1,max(0,end-self.clock())))
         # The read stays whenever the collector got no answer this hold: the
         # watchdog needs a fresh EA answer (90 s), e.g. while searches are blocked.
-        answered=self.collector.answered_at if self.collector is not None else None
-        if (self.config.relist_only and self.credit_view is not None and
+        source=self.monitor.collector if self.monitor is not None else self.collector
+        answered=source.answered_at if source is not None else None
+        if ((self.config.relist_only or self.monitor is not None) and self.credit_view is not None and
                 self.clock()-self.credit_view[1]<HOLD_BALANCE_INTERVAL and
                 answered is not None and answered>=start):
             return True
@@ -1116,7 +1153,10 @@ class Controller:
                         else:self._hold(bid,m['target'],'HIGHEST_OR_NOT_ACTIONABLE',bid_state=row['bid_state'],trade_state=row['trade_state'])
                 submitted=[]
                 # A quiet cycle (nothing to answer) has room for one control-group read.
-                if self.holdout and not actions:self.holdout.step()
+                if not actions:
+                    soonest=self._soonest_end()
+                    if self.monitor and (soonest is None or soonest>8):self.monitor.quick(bid)
+                    elif self.holdout and not self.monitor:self.holdout.step()
                 for _,m,row,read_id in sorted(actions,key=lambda a:(a[0],a[1]['target']['trade_id'])):
                     # Members can come from different batches once an unresolved
                     # win or unmapped auction outlives its batch; each keeps its own.

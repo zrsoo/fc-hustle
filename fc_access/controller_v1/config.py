@@ -89,6 +89,11 @@ class ControllerConfig:
     # Read-only last-minute watch of low-bid auctions (collector.py); needs
     # relist_only and collect, so it can never run beside acquisition.
     watch_final: bool = False
+    # Runtime mode switch (monitor.py, step-up test only): two opening bids denied in a row,
+    # or any other acquisition hold, switch to read-only monitoring by recipe; one probe bid
+    # at a time is tried until EA accepts one. ``recipe`` is a JSON file read again when it changes.
+    modes: bool = False
+    recipe: str = ''
     # Read-only control group for the step-up test (holdout.py): follow what a round did not bid on.
     holdout: bool = False
     # Step-up test: bid the minimum, rebid whenever outbid, up to a cap that is one
@@ -150,6 +155,8 @@ class ControllerConfig:
         if (not isinstance(self.step_up, tuple) or len(self.step_up) > 5 or
                 any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 < v <= 1 for v in self.step_up) or
                 self.step_up and (self.bid_at_cap or self.relist_only)):
+            raise ValueError('invalid_controller_config')
+        if type(self.modes) is not bool or type(self.recipe) is not str or self.modes and (not self.step_up or self.collect or self.relist_only):
             raise ValueError('invalid_controller_config')
         if type(self.holdout) is not bool or self.holdout and not self.step_up:
             raise ValueError('invalid_controller_config')

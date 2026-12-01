@@ -53,3 +53,17 @@ Read when at least 40 auctions with an accepted opening bid have closed AND at l
 - Difference within 10 points, interval includes 0: taking part does not explain 32 of 33; look at selection and timing (price at the bid, time left) with the same holdout data.
 - Otherwise continue to 80 bid auctions, then decide.
 Win economics (cost, sale, per arm) are reported separately and are not part of this rule.
+
+## Infrastructure: runtime mode switch (2026-12-01, user greenlit "yes, build it")
+
+Trading and monitoring are two modes of one bot (`--modes`, `monitor.py`). Monitoring starts after two opening bids denied in a row, or during any other acquisition hold (search block, coins short, search budget), and ends when EA accepts an opening bid. Live auctions are still answered first, and rebids never stop. What is collected is a recipe file, read again when it changes (`private-captures/controller-v1/recipe.json`): holdout finals, follows, late watch, price ladders, discovery. Monitoring searches have their own cap (100/h) and leave 80 of the 250/h budget to trading. `mode_v1` in market-data.sqlite3 logs each switch, which tags the rows collected in between. The 30-minute page refresh on denials is off in this mode (it cut off bids and lost the follows; the first bid after it was accepted 7 of 13 times, no evidence that it helps). The runtime's denial stop is 12 h instead of 2 h.
+
+## Cycle 3 (starts with the mode switch): does probing fast prolong a block?
+
+Arms, drawn at random per block: one probe bid every 120 s or every 480 s. Measured: minutes from the block's first denial to its first accepted opening bid, per block, counting blocks that started under this build and ended (not cut by a restart); also the number of probes and the minutes of trading lost.
+
+A block's end is only seen at a probe, so the 480 s arm sees it up to 8 min late; that is part of the cost being measured, not a correction to make.
+
+Read at 15 ended blocks per arm. If the 120 s arm's median block is at most 1.5 times the 480 s arm's: use 120 s (it notices the end sooner). If it is more than 1.5 times longer with a permutation p < 0.1: probing prolongs blocks, use 480 s. Otherwise: keep both, no conclusion. Fast probing has no other known cost than one request chain (about 12 s of lane per probe).
+
+Note on cycles 1 and 2: in a block only one bid is sent per round now, so they collect more slowly there; their rules are unchanged.

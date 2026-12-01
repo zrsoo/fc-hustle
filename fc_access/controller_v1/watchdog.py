@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 import traceback
-from .semantic import SemanticHealth, native_summary
+from .semantic import SemanticHealth, SemanticLimits, native_summary
 
 
 @dataclass(frozen=True)
@@ -238,6 +238,8 @@ def supervise(arguments, *, target=worker, limits=Limits(), output=None, runtime
     from .measures import NoOpMeasure
     denial_measure=denial_measure or NoOpMeasure()
     tolerant=bool(getattr(denial_measure,'tolerate_denials',False))
+    # A block is waited out in monitoring mode, so a long one is no fault (config.modes).
+    semantic_limits=SemanticLimits(denial_window=43200.) if getattr(arguments,'modes',False) else SemanticLimits()
     output=output or sys.stdout
     root=Path(arguments.database).resolve().parent/'watchdog-runs'
     root.mkdir(parents=True,exist_ok=True)
@@ -247,7 +249,7 @@ def supervise(arguments, *, target=worker, limits=Limits(), output=None, runtime
     print(f'Watchdog log: {log_path}',file=output,flush=True)
     ctx=multiprocessing.get_context('spawn')
     parent=child=process=None
-    monitor=Watchdog(limits,semantic=SemanticHealth(tolerate_denials=tolerant))
+    monitor=Watchdog(limits,semantic=SemanticHealth(semantic_limits,tolerate_denials=tolerant))
     reason=None;forced=False;started=False;width=0;log_failed=False;output_failed=False;exit_code=None;alive=False
     runtime_failed=False;process_open=False
     published_at=time.monotonic();publish_failures=0
@@ -327,7 +329,7 @@ def supervise(arguments, *, target=worker, limits=Limits(), output=None, runtime
             process=ctx.Process(target=target,args=(child,dict(vars(arguments),_fault_trace=str(trace)),limits),name='fc-controller-v1')
             # A fresh worker gets fresh semantic streaks; recovery stays published
             # until it proves a new native success.
-            monitor=Watchdog(limits,semantic=SemanticHealth(tolerate_denials=tolerant))
+            monitor=Watchdog(limits,semantic=SemanticHealth(semantic_limits,tolerate_denials=tolerant))
             parent.send(dict(action='lease',tick=time.monotonic()))
             process.start();started=True;process_open=True;child.close()
             if runtime:runtime.bind(process.pid,log_path)
