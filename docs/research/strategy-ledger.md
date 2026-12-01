@@ -118,3 +118,12 @@ Cycle 4 so far: 10 walks, 8 cards, second page full 7 times, 5 lower by 2% or mo
 
 Recipe change 07:05 (read-only) and a defect I introduced: the ladders turned on at 06:44 used up the hour's monitoring searches, so from about 06:53 neither discovery nor ladders ran (828 follows and 23 ladders did not move for 10 minutes) and the side question stopped. Ladders are off again. The code now keeps 30 monitoring searches for discovery (not deployed yet, batched with the next safe restart).
 By half hour, control group finals (quoted low): 05:00 7% below half (n 73), 05:30 11% (28), 06:00 47% (34), 06:30 25% (12). Denied: 06:00 83% (6), 06:30 33% (3). Observation only; hours of other days are needed.
+
+### Cycle 4, read (08:54, 41 distinct cards walked)
+
+- First walk per card: in 11 of 41 cards (27%) the walked low is 2% or more below the quote, in 6 it is 5% or more, in 4 it is 10% or more. Median gap 1.000, p90 1.079, worst 1.225. The second page was full in 20 of 41. Mean 0.8 searches per card (all 96 walks: 24% lower by 2% or more).
+- By the rule (10% or more of the cards): **keep the walk.** Most quotes are right; the tail is where a high cap loses money.
+
+### Cycle 5 started 08:55
+
+Launch arms 0.65 and 0.90 of the walked low (`--step-up 0.65,0.9`), nothing else changed. The cap is min(profit cap, arm x walked low), so the 90% arm is capped by 0.95 x low - 200 as well. Bot relaunched through the drain. Auctions and cycle 2 statistics before this launch used 50/65/80 arms: cycle 2 is read over all of them, cycle 5 only over this launch (and its automatic restarts). The guard of cycle 5 applies (stop the 90% arm if its first 10 wins average a loss).
