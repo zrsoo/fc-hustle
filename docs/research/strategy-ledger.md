@@ -208,11 +208,11 @@ Cycle 6c window (19:40, set before reading it): from the launch noted "cycle 6c 
 
 Bid refusals, read at 19:41: bids sent before the first refusal (19:30:02): 101 in 22 min (earlier maximum 120), 356 in 6 h (433), 579 in 12 h (712), **1,002 in 24 h (earlier maximum 580)**. So the short-term rate was ordinary, and only the 24 h count was a record by far. Hypothesis, one case only: a 24 h cap on bids near 1,000, like the one on searches (6,250 to 7,100 in 24 h). If it holds, bids come back as old ones leave the window, the earliest after 02:09 on Dec 2 (first of the 1,002 was at 02:09 or later). To be tested by when EA accepts again; nothing is changed on it now. Since then EA still refuses (429 at 19:37, 512 at 19:40), move, list and reads work.
 
-### Correction and comparison with the Nov 17 to 22 run (19:58, the user's question)
+### Correction and comparison with the Nov 17 to 22 run (19:49, the user's question)
 
 The bid refusals were compared with "earlier maximum 580 in 24 h" above. That was wrong: rows before Nov 20 have no time stamp and were left out. Recounted from the command log by first diagnostic time: the Nov 17 to 22 run sent at most **853** bids in 24 h (48 h: 1,339, 12 h: 634, 1 h: 204). Today: 1,000 in 24 h.
 
 - **The first refused bid is the 1,001st sent since Dec 1 02:10** (1,000 on the wire before it: 840 accepted, 159 denied with 461, one 429 at 12:10:48 that stood alone; then 521 and 8 more refusals). That equality may be chance, but a cap of 1,000 bid requests in 24 h fits it, and no earlier 24 h reached 1,000. Bids we never sent (manual) are unknown.
 - Same request form: PUT /trade/:trade/bid with one wire call each, same host, same 2 s spacing, no extra background traffic. The page code that sends bids was last changed on Nov 22, inside that run.
-- The volume differs: bids per auction 3.29 today against 2.24 (1.51 in the bid-at-cap part, Nov 20 on). The run of Nov 20 to 22 bid once per auction at the cap (455 of 674 auctions got the first bid in) while the step-up test raises again and again. Status reads today 18,338 against 7,982 at most (Nov 22), and 24 h total of EA commands 27,749 against 24,179.
+- The volume differs: bids per auction 3.29 today against 2.24 (1.51 in the bid-at-cap part, Nov 20 on). From Nov 20 on the first bid usually went in at the cap (1.51 bids per auction) while the step-up test raises again and again. Status reads today 18,338 against 7,982 at most (Nov 22), and 24 h total of EA commands 27,749 against 24,179.
 - The 120k is taken from coins: 63,702 at the first balance read of the run (docs/research/005/REPORT.md) and 183,861 at the end of Nov 22, +120,159. Whether part of it came from anything but trades was not checked.
