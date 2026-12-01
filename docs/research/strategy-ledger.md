@@ -77,3 +77,5 @@ Test: the monitoring follows of discovery rows (source `discovery`, seen after 0
 - share below half at most 10%: (a) the market changed; the cheap-ending idea depends on the hour or the day, so collect by hour before trading on it;
 - at least 20%: (b) our pipeline; look for the difference before any more live rounds;
 - in between: undecided, keep collecting to 250.
+
+Recipe change 05:14 (read-only, no restart): price ladders off and discovery every 120 s instead of 300 s, searches 120/h, so the side question's 100 matched, ended follows come sooner. Its lows come from ladders at most 24 h old, which exist from Nov 30, so it does not need new ones tonight. Ladders go back on after the side question is read.
