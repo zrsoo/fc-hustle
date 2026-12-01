@@ -67,3 +67,13 @@ A block's end is only seen at a probe, so the 480 s arm sees it up to 8 min late
 Read at 15 ended blocks per arm. If the 120 s arm's median block is at most 1.5 times the 480 s arm's: use 120 s (it notices the end sooner). If it is more than 1.5 times longer with a permutation p < 0.1: probing prolongs blocks, use 480 s. Otherwise: keep both, no conclusion. Fast probing has no other known cost than one request chain (about 12 s of lane per probe).
 
 Note on cycles 1 and 2: in a block only one bid is sent per round now, so they collect more slowly there; their rules are unchanged.
+
+### Cycle 2 side question, written 05:15 before looking at its data: where did the cheap endings go?
+
+Seen so far (Dec 1 since 02:42, quoted low): 17 control-group auctions with a final price, 0 below half the low, all at 85% or more; 6 we took part in, 0 below half. Offline baseline (Nov 28 to 30, same band, same cards, entry price below 18% of the ladder low, 60 to 340 s left, hours 02 to 05): 31% below half, n = 1,085. All 32 cards seen tonight are in the baseline (28% below half, n = 10,730), so the cards are not the reason. The control group shows the same as the auctions we bid on, which speaks against our participation as the cause; n is too small for the cycle 2 rule.
+
+Explanations left: (a) the market at this hour changed (fewer unopposed endings); (b) something in how our pipeline picks or reads auctions (quoted low, the ~21-row page, only quoted cards).
+Test: the monitoring follows of discovery rows (source `discovery`, seen after 05:06, band 1000:11000, 60 to 340 s left, price below 18% of the newest ladder low of at most 24 h, ended). They are not chosen by the pricing pipeline. Read at 100 ended:
+- share below half at most 10%: (a) the market changed; the cheap-ending idea depends on the hour or the day, so collect by hour before trading on it;
+- at least 20%: (b) our pipeline; look for the difference before any more live rounds;
+- in between: undecided, keep collecting to 250.
