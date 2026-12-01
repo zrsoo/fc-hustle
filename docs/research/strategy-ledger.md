@@ -32,3 +32,10 @@ Data window: only bids sent by the run launched at 02:28 on Dec 1 (generation 31
 - Result by the rule: **no conclusion**. Neither the early-entry rule nor the wave rule (90%) is met. Continue the same test to 100 opening bids, then stop asking. No parameter changed.
 - The 10 denials sit in 5 of the 10 rounds that bid: 3 rounds were denied entirely (2 of 2, 2 of 2, 2 of 2), and 2 mixed (1 accepted and 3 denied at 03:15; 5 and 1 at 03:16). So it is partly waves and partly single denials. A round with no denial followed within minutes three times (00:41 to 00:45, 00:58 to 01:01, 01:16 to 01:17, UTC).
 - Observed, untested: 25 auctions closed, 1 won (65% arm, 51% of the low, 3,300, listed), losses end at 91-92% of the low. Long wars hold up new rounds, so throughput is well under one round per two minutes.
+
+### Note on the low used for caps and margins (2026-12-01 04:35, user asked "are we sure of these margins?")
+
+- Caps and "final / low" figures in the live test use the quote's resale price: two searches, the second capped at the first one's low. It equals the true cheapest only when the second page is not full. Tonight 56 of 78 such second pages came back full (21 rows), so the low can be too high in most quotes. In the ladder data (6,991 walks) the first page low is a median 6.8% above the true low (p90 18%), and more than 5% above in 62%.
+- Consequence: the caps (50/65/80% of the quote) are larger shares of the true low than labelled, and finals at "92% of the low" may be higher shares of the true low. The watch analysis used ladder lows and is not affected. Cycle 1 (denials by time left) is not affected.
+- The won card, checked with an ad hoc ladder at 04:31 (searches only, own listing excluded): page low 6,800, true low 6,500, nothing at or below 6,400. 19 listings at or below 6,900 sit ahead of our 7,000 ask. Profit if sold at the true low after tax: 2,875; at the ask: 3,350 (not a realistic sale price with 19 cheaper listings).
+- Cycle 2 candidate: price from a walk (or at least the second page when it is full, then one more capped search) instead of the two-search quote.
