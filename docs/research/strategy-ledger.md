@@ -174,3 +174,10 @@ Guard: stop at once if two auctions are lost at or below cap in one on half hour
 
 The first version waited for every live, not-priced-out auction to have more than 26 s left, counting the ones we were already winning. With 3 or more wars at once that almost never held (20 waits from 15:46 to 15:53: soonest end 3.8 to 22.5 s, median 8.8), so after three short rounds none ran. A bid we hold needs no answer until a rival bids, and that puts the clock back to about 30 s; only auctions where we are outbid need one now. The rule becomes: a short round may run when the soonest auction on which we are outbid (and not priced out) has more than 26 s left, or there is none; the rest of the conditions are unchanged. Worst case: a rival bids at the last second while the 16 s round runs; the auction still has about 14 s left for the answer.
 Data window for cycle 6: from the relaunch that carries this fix (launch note "cycle 6b"), not from 15:34.
+
+### Cycle 2, closed 16:15 (80 of ours without the restart's three, 952 controls)
+
+- Below half the low: ours 1 of 80 (1.2%), control 11.2%. Difference 10.0 points, 95% by round 5.3 to 14.1.
+- The stop rule (15 points and an interval that excludes 0) is **not met**; neither is "within 10 points". The rule then said "decide": it said nothing about profit, and the user asked to be asked before anything that earns is stopped, so nothing is stopped.
+- Decision: the interval excludes 0, so taking part does remove most cheap endings. Matched on the time left when first seen, under 340 s: ours 3% (30), control 22% (311); over 340 s: 0% (50) and 6% (641). What it removes is mostly the cheap endings' rivals giving in, not our wins: we have 5 wins in 80, at 49 to 63% of the low and one at 90%.
+- The strategy stays. Its profit is what matters (9,980 realized plus conservative unrealized since 02:09, about 870 coins an hour) and it is the subject of cycle 6, not of cycle 2. Cycle 2 is closed.
