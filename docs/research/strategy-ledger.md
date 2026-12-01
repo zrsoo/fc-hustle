@@ -79,3 +79,10 @@ Test: the monitoring follows of discovery rows (source `discovery`, seen after 0
 - in between: undecided, keep collecting to 250.
 
 Recipe change 05:14 (read-only, no restart): price ladders off and discovery every 120 s instead of 300 s, searches 120/h, so the side question's 100 matched, ended follows come sooner. Its lows come from ladders at most 24 h old, which exist from Nov 30, so it does not need new ones tonight. Ladders go back on after the side question is read.
+
+### Correction and look, 05:25 (held card, asking price)
+
+- From 05:07 the profit line used 6,200 as the card's newest low. That was the final price of another auction of the same card that we lost (`samples_v1` source `final`), not a listing. Fixed in the check script. A fresh walk at 05:24 shows a true low of 5,900 (one listing), the next at 6,500, nothing at 5,800 or below.
+- Profit of the held card at the true low after tax: 2,305; at the next listing (6,500): 2,875; at the ask (7,000): 3,350.
+- Sale odds per listing hour from follows since Nov 28 18:00 (low within 2 h, sold at the ask before the end): night (02-07) within +2% of the low 63% (n 1,441), +2-5% 49% (958), +5-10% 34% (1,385), +10-15% 22% (1,054), above 15% 7% (3,654). Evening (18-23): 76, 74, 55, 47, 19%. Our ask is +19% over the true low by the walk, +8% over 6,500.
+- Coins limited 2 of 38 rounds tonight, so a quicker sale would not have bought more. The ask is left as is; revisit if coins start to bind or at the evening peak.
