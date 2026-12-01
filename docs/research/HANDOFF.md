@@ -34,10 +34,10 @@ Read first, in this order: `AGENTS.md`, this file, `docs/research/strategy-ledge
 2. Launch (the recipe already has `"trading": true`):
 
 ```
-python -m fc_access.controller_v1.local_monitor launch --measure continue --auth-measure relogin --recovery-config private-captures/controller-v1/recovery.json --refresh-on-start --step-up 0.65 --holdout --modes --walk-low --overlap --recipe C:/hustle/fc-hustle/private-captures/controller-v1/recipe.json --maintenance-gap 0 --margin 200 --list-markup 500 --bands 1000:11000 --max-auction-seconds 1200 --min-seconds-left 15 --search-budget 280 --epoch-floor 200 --low-credit-hold --coin-reservation --interleave --watch-reserve 10 --stored-price-rules --discovery-pages 3 --relist-interval 300 --quote-max-age 3600 --market-budget 0 --wave-refresh-after 0 --note "cycle 6b resumed"
+python -m fc_access.controller_v1.local_monitor launch --measure continue --auth-measure relogin --recovery-config private-captures/controller-v1/recovery.json --refresh-on-start --step-up 0.65 --holdout --modes --walk-low --overlap --recipe C:/hustle/fc-hustle/private-captures/controller-v1/recipe.json --maintenance-gap 0 --margin 200 --list-markup 500 --bands 1000:11000 --max-auction-seconds 1200 --min-seconds-left 15 --search-budget 280 --epoch-floor 200 --low-credit-hold --coin-reservation --interleave --watch-reserve 10 --stored-price-rules --discovery-pages 3 --relist-interval 300 --quote-max-age 3600 --market-budget 0 --wave-refresh-after 0 --note "cycle 6c"
 ```
 
-   Never `--card-relist`. The note must contain "cycle 6b" so `stepcheck.py` keeps the cycle 6 window (it starts at the 16:06 launch on Dec 1). The profit baseline in `stepcheck.py` is fixed at Dec 1 02:09 (T0); for a long gap decide whether to keep it or start a new baseline, and say which.
+   Never `--card-relist`. The note must contain "cycle 6c" so `stepcheck.py` keeps the cycle 6 window (it starts at the 16:06 launch on Dec 1). The profit baseline in `stepcheck.py` is fixed at Dec 1 02:09 (T0); for a long gap decide whether to keep it or start a new baseline, and say which.
 3. After it is healthy: walk the three held cards' lows (`adhoc_ladder.py`), report coins and profit, then recreate the checks: every 10 minutes while trading, every 30 while EA denies opening bids, with `wait_unblock.py 12` in the background (memory check-interval). The last prompt text is at the bottom of this file.
 4. Before any later restart: `safe_relaunch.py`, never a fixed wait that falls through to the stop.
 

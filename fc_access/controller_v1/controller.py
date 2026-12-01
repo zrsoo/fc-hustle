@@ -48,6 +48,10 @@ STEP_UP_SELECT = 6
 # QUICK_BIDS auctions and drops them if it is already slow (6 requests, 2 s each).
 OVERLAP_MIN = 26.
 QUICK_BIDS = 2
+QUICK_YIELD_WIN = 300.
+QUICK_YIELD_LATE = 600.
+QUICK_IDLE = 45.
+REFUSED_SECONDS = 120.
 QUICK_LATE = 14.
 # A walked low is used for this long, and a walk takes at most this many searches.
 WALK_FRESH = 1800.
@@ -117,6 +121,9 @@ class Controller:
         self.denied_run=0
         # A short round running during a war, and the last half hour whose setting was logged.
         self.quick=False;self.overlap_logged=None
+        # Auctions a status read refused (not selected again until then), no short round before
+        # quick_hold, and since when a verified win waits for listing.
+        self.refused={};self.quick_hold=0.;self.win_since=None
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
         self.lock=store.controller_lock
         if not self.lock.acquire(blocking=False):raise RuntimeError('controller_step_already_running')
@@ -396,6 +403,7 @@ class Controller:
                 if remaining<=self.config.min_seconds_left:
                     expiry_misses+=1;continue
                 if candidate['target']['item_id'] in physical|pending:continue
+                if self.refused.get(candidate['target']['trade_id'],0.)>self.clock():continue
                 if spendable is not None:
                     if candidate['cap']>spendable:
                         no_coins.append(candidate)
@@ -477,6 +485,7 @@ class Controller:
                 report(batch_id=bid,state=batch_state,confirmed=confirmed,uncertain=uncertain)
             end=self.clock()
             price={k:v-price_before.get(k,0) for k,v in self.market.stats.items()}
+            if quick and not attempted:self.quick_hold=self.clock()+QUICK_IDLE
             j.metric(bid,'ACQUISITION',elapsed=end-start,price_calls=price['helper_calls']+price['caps_calls'],
                      tick_hits=price['tick_hits'],caps_hits=price['caps_hits'],burst_elapsed=(handoff or end)-burst if burst is not None else 0,
                      handoff_elapsed=end-handoff if handoff is not None else 0,expiry_misses=expiry_misses,
@@ -549,6 +558,11 @@ class Controller:
         return rules.minimum_bid(definition_id=row['item']['definition_id'],platform=self.adapter.context['platform'],
                                  starting_bid=row['starting_bid'],current_bid=row['current_bid'])
 
+    def _refuse(self, candidate):
+        now=self.clock()
+        self.refused={t:u for t,u in self.refused.items() if u>now}
+        self.refused[candidate['target']['trade_id']]=now+REFUSED_SECONDS
+
     def _refresh_selection(self, bid, candidates):
         """One exact batch read after pricing, before immutable selection/intents.
 
@@ -568,8 +582,10 @@ class Controller:
             rules=self.market.loaded[self.market.latest[CardKey(old['target']['definition_id'])]]
             minimum=self._minimum(row,rules)
             if row['trade_state']!='active' or row['bid_state'] not in {'none','outbid'} or row['item']['untradeable'] is not False or remaining<=self.config.min_seconds_left or minimum is None or minimum>old['cap'] or row['buy_now_price'] and minimum>=row['buy_now_price']:
+                self._refuse(old)
                 self.journal.metric(bid,'INITIAL_SKIPPED',target=old['target'],reason='PRE_BURST_NOT_ELIGIBLE');continue
             if 'arm' in old and minimum>STEP_UP_ENTRY*old['resale_price']:
+                self._refuse(old)
                 self.journal.metric(bid,'INITIAL_SKIPPED',target=old['target'],reason='STEP_UP_ENTRY');continue
             candidate=deepcopy(old)
             candidate.update(row=row,read_id=status['command_id'],observed_at=status['network_at'],minimum=minimum,
@@ -994,6 +1010,14 @@ class Controller:
             self.journal.metric(self.journal.state()['batch_id'],'OVERLAP',block=block,on=on)
         return on
 
+    def _quick_yields(self):
+        """Short rounds keep wars going, and maintenance needs a gap: they stop when it is owed."""
+        now=self.clock()
+        waiting=any(m['state']=='PENDING_WIN' and not self._needs_status(m) for m in self.journal.members())
+        self.win_since=(self.win_since or now) if waiting else None
+        if now<self.quick_hold or self.win_since is not None and now-self.win_since>=QUICK_YIELD_WIN:return True
+        return self.last_maintenance is not None and now-self.last_maintenance>=self.config.maintenance_interval+QUICK_YIELD_LATE
+
     def _idle_for_monitor(self):
         """No opening bids can be sent now: a denial block, a search pause, coins short or a drain."""
         return bool(self.denial_wave or self.clock()<self.search_hold_until or self.coins_short or
@@ -1280,7 +1304,7 @@ class Controller:
                     horizon=float('inf') if soonest is None else soonest
                     answer=self._answer_end()
                     quick=(self.config.overlap and (answer is None or answer>OVERLAP_MIN) and horizon<=self.config.interleave_window and
-                           self._acquisition_blocked() is None and self._overlap_on())
+                           not self._quick_yields() and self._acquisition_blocked() is None and self._overlap_on())
                     if quick:
                         self.last_interleave_wait=None;self.quick=True
                         j.metric(bid,'INTERLEAVE',step='QUICK',soonest_end=soonest)

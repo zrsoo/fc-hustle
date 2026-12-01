@@ -142,7 +142,7 @@ for arm in(.65,.9):
 C6=P6=None
 try:
     L=[json.loads(x) for x in open('C:/hustle/fc-hustle/private-captures/controller-v1/local-monitor/launches.jsonl',encoding='utf-8')]
-    C6=next(r['at'] for r in L if r.get('state')=='spawned' and 'cycle 6b' in r.get('note',''))
+    C6=next(r['at'] for r in L if r.get('state')=='spawned' and 'cycle 6c' in r.get('note',''))
 except (OSError,StopIteration,ValueError): pass
 if C6:
     import zlib as _z

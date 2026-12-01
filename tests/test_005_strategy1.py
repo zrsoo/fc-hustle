@@ -1389,4 +1389,42 @@ class Overlap(Base):
         ControllerConfig(overlap=True, step_up=(0.5,), interleave=True)
 
 
+class OverlapYields(Overlap):
+    """Short rounds yield to maintenance and skip what the status read refused."""
+    def test_a_refused_auction_is_not_selected_again_for_a_while(self):
+        h = self.live(); h.controller._refuse(dict(target={'trade_id': h.ea.rows[-1]['trade_id']}))
+        t = h.ea.rows[-1]['trade_id']
+        self.assertGreater(h.controller.refused[t], h.clock.clock())
+        self.war(h, 28); h.controller.step(); h.controller.step()
+        self.assertNotIn(t, {c['command']['params']['target']['trade_id'] for c in h.calls('bid')})
+        h.clock.value += 121; h.controller._refuse(dict(target={'trade_id': 'other'}))
+        self.assertNotIn(t, h.controller.refused)
+
+    def test_a_round_that_attempts_nothing_waits_before_the_next(self):
+        h = self.live(); self.war(h, 28); c = h.controller
+        c.refused = {r['trade_id']: h.clock.clock()+999 for r in h.ea.rows}
+        c.step(); c.step(); d = len(discoveries(h))
+        self.assertGreater(c.quick_hold, h.clock.clock())
+        self.war(h, 28); c.step()
+        self.assertEqual(len(discoveries(h)), d)
+        h.clock.value += 46; self.war(h, 28); c.refused = {}; c.step(); c.step()
+        self.assertEqual(len(discoveries(h)), d+1)
+
+    def test_a_waiting_win_stops_short_rounds_after_five_minutes(self):
+        h = self.live(); c = h.controller; c._needs_status = lambda m: m['state'] == 'ACTIVE'
+        c.last_maintenance = None
+        real = h.controller.journal.members()
+        h.controller.journal.members = lambda: real+[dict(state='PENDING_WIN', target=real[0]['target'])] if real else []
+        self.assertFalse(c._quick_yields()); h.clock.value += 299; self.assertFalse(c._quick_yields())
+        h.clock.value += 2; self.assertTrue(c._quick_yields())
+        h.controller.journal.members = lambda: real
+        self.assertFalse(c._quick_yields(), 'the win was listed')
+        self.assertIsNone(c.win_since)
+
+    def test_overdue_maintenance_stops_short_rounds(self):
+        h = self.live(); c = h.controller; c.last_maintenance = h.clock.clock()
+        h.clock.value += c.config.maintenance_interval+599; self.assertFalse(c._quick_yields())
+        h.clock.value += 2; self.assertTrue(c._quick_yields())
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)
