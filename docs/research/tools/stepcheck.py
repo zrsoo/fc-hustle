@@ -142,7 +142,7 @@ for arm in(.65,.9):
 C6=P6=None
 try:
     L=[json.loads(x) for x in open('C:/hustle/fc-hustle/private-captures/controller-v1/local-monitor/launches.jsonl',encoding='utf-8')]
-    C6=next(r['at'] for r in L if r.get('state')=='spawned' and 'cycle 6c' in r.get('note',''))
+    C6=next(r['at'] for r in L if r.get('state')=='spawned' and 'cycle 6c bid throttle' in r.get('note',''))
 except (OSError,StopIteration,ValueError): pass
 if C6:
     import zlib as _z
@@ -155,12 +155,14 @@ if C6:
         while x<b:
             e=min(b,(int(x//1800)+1)*1800); tr[ov(x)]+=e-x; x=e
     S6=dt.datetime.fromtimestamp(t6,dt.timezone.utc).isoformat()
+    FIRST={}
+    for v in B: FIRST[v['target']['trade_id']]=min(FIRST.get(v['target']['trade_id'],v['at']),v['at'])
     acc={True:0,False:0}
     for v in B:
         if v['bid_kind']=='initial' and v['outcome']=='ACKNOWLEDGED' and v['at']>=S6: acc[ov(dt.datetime.fromisoformat(v['at']).timestamp())]+=1
     cl={True:[],False:[]}
     for v in M['AUCTION_CLOSED']:
-        if v['at']>=S6: cl[ov(dt.datetime.fromisoformat(v['at']).timestamp())].append(v)
+        if v['at']>=S6 and FIRST.get(v['target']['trade_id'],'')>=S6: cl[ov(dt.datetime.fromisoformat(v['at']).timestamp())].append(v)
     quick=sum(1 for v in M['ACQUISITION'] if v['at']>=S6 and v.get('quick'))
     for k,nm in((True,'on'),(False,'off')):
         n=len(cl[k]); lost=[v for v in cl[k] if v['outcome']=='LOST' and v['final_price']<v['cap']]

@@ -203,3 +203,5 @@ Addendum (19:34): at 19:30 the bot stopped on PERSISTENT_WRITE_FAILURE (EA answe
 ### Bid throttle handling (19:37)
 
 At 19:30:02 EA began answering bids with 521, then (after the 19:32 relaunch) 512, 426 and 429, while reads kept working. The watchdog counted three in a row as a write failure and stopped both runs. The code treated a load refusal of a search as a throttle but not one of a bid. Change: such a bid refusal (426, 429, 5xx) pauses all bids for 60 s, doubling to 900 s while the next try is refused, restarts at 60 s after an accepted bid, and is not a write failure. Bids with an unknown result are still never replayed. Not a research change; cycles 3 and 6 are unaffected except that the pause is not trading time.
+
+Cycle 6c window (19:40, set before reading it): from the launch noted "cycle 6c bid throttle pause" (19:37), and only auctions whose first bid is after it. Three auctions lost below our cap while the bot was down (at 1,500, 1,800 and 2,100 of caps 3,200) are outage losses, not lateness of an overlap round, so they are outside the window and the guard. They are still money we may have lost: whether we would have won them is not known.
