@@ -22,30 +22,49 @@ $scope=[System.Windows.Automation.TreeScope]::Descendants
 $all=[System.Windows.Automation.Condition]::TrueCondition
 $TypeProp=[System.Windows.Automation.AutomationElement]::ControlTypeProperty
 $WebApp='https://www.ea.com/ea-sports-fc/ultimate-team/web-app/'
+$Challenge='(?i)(verification code|security code|captcha|verify (your|it.s) (identity|you)|two.factor|login verification)'
 $Allowed=@('Login','Log In','NEXT','SIGN IN','Continue',"Let's Play",'Start')
 
 function Out-Json($value){$value|ConvertTo-Json -Compress -Depth 4}
-$edge=@([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$all)|Where-Object {$_.Current.Name -like '*Microsoft*Edge'})
-$w=Select-FCEdgeWindow -Candidates $edge -WindowHandle $WindowHandle -HasWebAppTab {
- param($candidate)
- $tabs=@($candidate.FindAll($scope,(New-Object System.Windows.Automation.PropertyCondition($TypeProp,[System.Windows.Automation.ControlType]::TabItem)))|Where-Object {$_.Current.Name -like 'FC Ultimate Team Web App*' -or $_.Current.Name -like '*EA*Sign*'})
- return $tabs.Count -eq 1
-}
-$h=[long]$w.Current.NativeWindowHandle
-function Find-Name($name){$w.FindFirst($scope,(New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)))}
-function Get-Url{(Find-Name 'Address and search bar').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value}
 function Get-Kind($url){
  if($url -match '^(https://)?(www\.)?ea\.com/(?:[a-z]{2}-[a-z]{2}/)?ea-sports-fc/ultimate-team/web-app/?$'){return 'official_webapp'}
  if($url -match '^(https://)?(signin|accounts)\.ea\.com/'){return 'official_EA_signin'}
  return 'other'
 }
+function Get-WindowUrl($window){
+ $bar=$window.FindFirst($scope,(New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'Address and search bar')))
+ $p=$null
+ if($bar -and $bar.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$p)){return $p.Current.Value}
+ return ''
+}
+$edge=@([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$all)|Where-Object {$_.Current.Name -like '*Microsoft*Edge'})
+$w=Select-FCEdgeWindow -Candidates $edge -WindowHandle $WindowHandle -HasWebAppTab {
+ param($candidate)
+ $tabs=@($candidate.FindAll($scope,(New-Object System.Windows.Automation.PropertyCondition($TypeProp,[System.Windows.Automation.ControlType]::TabItem)))|Where-Object {$_.Current.Name -like 'FC Ultimate Team Web App*' -or $_.Current.Name -like '*EA*Sign*'})
+ # EA's sign-in tab can be titled just 'SIGN IN': its window is then known by its address.
+ return $tabs.Count -eq 1 -or ($tabs.Count -eq 0 -and (Get-Kind (Get-WindowUrl $candidate)) -ne 'other')
+}
+$h=[long]$w.Current.NativeWindowHandle
+function Find-Name($name){$w.FindFirst($scope,(New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)))}
+function Get-Url{(Find-Name 'Address and search bar').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value}
 function Read-Page{
- $actions=@();$elements=@();$challenge=$false;$ready=$false;$email=$false
+ $actions=@();$elements=@();$challenge=$false;$ready=$false;$email=$false;$hidden=@();$hiddenChallenge=$false
  foreach($e in $w.FindAll($scope,$all)){
   $c=$e.Current
-  if($c.IsOffscreen){continue}
   $type=$c.ControlType.ProgrammaticName
-  if($type -eq 'ControlType.Text' -and $c.Name -match '(?i)(verification code|security code|captcha|verify (your|it.s) (identity|you)|two.factor|login verification)'){$challenge=$true}
+  if($c.IsOffscreen){
+   # A small window leaves the sign-in page's own NEXT / SIGN IN below its visible
+   # part (live 2026-12-01). Such a button counts only when nothing allowlisted is
+   # visible and no verification wording is anywhere on the page, seen or not.
+   if($kind -ne 'official_EA_signin'){continue}
+   if($c.Name -match $Challenge){$hiddenChallenge=$true}
+   if($type -ne 'ControlType.Button'){continue}
+   $normalized=($c.Name -replace "[^a-zA-Z '\s]",'' -replace '\s+',' ').Trim()
+   $pattern=$null
+   foreach($a in 'NEXT','SIGN IN'){if($normalized -ieq $a -and $e.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$pattern)){$hidden+=@{action=$a;element=$e;scroll=$pattern}}}
+   continue
+  }
+  if($type -eq 'ControlType.Text' -and $c.Name -match $Challenge){$challenge=$true}
   if($type -eq 'ControlType.Edit' -and $c.AutomationId -eq 'email'){$email=$true}
   # Loaded web app navigation; its name is not an account or session value.
   if($type -eq 'ControlType.Button' -and $c.Name -match '\sTransfers$'){$ready=$true}
@@ -53,6 +72,7 @@ function Read-Page{
   $normalized=($c.Name -replace "[^a-zA-Z '\s]",'' -replace '\s+',' ').Trim()
   foreach($a in $Allowed){if($normalized -ieq $a){$actions+=$a;$elements+=@{action=$a;element=$e}}}
  }
+ if(!$actions.Count -and !$challenge -and !$hiddenChallenge -and $hidden.Count -eq 1){$actions+=$hidden[0].action;$elements+=$hidden[0]}
  return @{actions=@($actions|Select-Object -Unique);elements=$elements;challenge=$challenge;ready=$ready;email=$email}
 }
 function Click-Element($e){
@@ -70,9 +90,10 @@ if($Action -ne 'observe'){Confirm-FCEdgeForeground -WindowHandle $h}
 $kind=Get-Kind (Get-Url)
 if($Action -eq 'reload'){
  $tabs=@($w.FindAll($scope,(New-Object System.Windows.Automation.PropertyCondition($TypeProp,[System.Windows.Automation.ControlType]::TabItem)))|Where-Object {$_.Current.Name -like 'FC Ultimate Team Web App*' -or $_.Current.Name -like '*EA*Sign*'})
- if($tabs.Count -ne 1){throw 'intended_tab_ambiguous'}
+ $open=$tabs.Count -eq 0 -and $kind -ne 'other'   # the sign-in page is already the open tab
+ if($tabs.Count -ne 1 -and !$open){throw 'intended_tab_ambiguous'}
  $p=$null
- if($tabs[0].TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)){$p.Select()}else{Click-Element $tabs[0]}
+ if($open){}elseif($tabs[0].TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)){$p.Select()}else{Click-Element $tabs[0]}
  Start-Sleep -Milliseconds 300
  if(!(Test-FCEdgeForegroundOwner -WindowHandle $h)){throw 'foreground_changed'}
  $bar=Find-Name 'Address and search bar';$bar.SetFocus()
@@ -92,6 +113,14 @@ if($Action -eq 'click'){
  if($Name -notin $Allowed){throw 'action_not_allowlisted'}
  $found=@($page.elements|Where-Object {$_.action -eq $Name})
  if($found.Count -ne 1){throw 'normal_action_ambiguous_or_missing'}
+ if($found[0].scroll){
+  # Bring it into view, then read the page again: the click needs the visible button.
+  $found[0].scroll.ScrollIntoView();Start-Sleep -Milliseconds 400
+  $page=Read-Page
+  if($page.challenge){throw 'user_security_challenge_required'}
+  $found=@($page.elements|Where-Object {$_.action -eq $Name})
+  if($found.Count -ne 1 -or $found[0].scroll){throw 'normal_action_ambiguous_or_missing'}
+ }
  Click-Element $found[0].element
  Out-Json @{window=$h;action='click';name=$Name}
  return
