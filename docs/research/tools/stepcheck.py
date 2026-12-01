@@ -147,6 +147,8 @@ except (OSError,StopIteration,ValueError): pass
 if C6:
     import zlib as _z
     ov=lambda ts:_z.crc32(('overlap%d'%int(ts//1800)).encode())%2==0
+    # the window opens when EA accepts an opening bid again (throttled time is not trading time)
+    C6=min([v['at'] for v in B if v['bid_kind']=='initial' and v['outcome']=='ACKNOWLEDGED' and v['at']>C6],default=dt.datetime.now(dt.timezone.utc).isoformat())
     t6=dt.datetime.fromisoformat(C6).timestamp(); mm=[(a,mo) for a,mo,_ in md.execute("select at,mode,cause from mode_v1 order by at")]
     tr={True:0.,False:0.}; now6=time.time()
     for (a,mo),b in zip(mm,[x[0] for x in mm[1:]]+[now6]):

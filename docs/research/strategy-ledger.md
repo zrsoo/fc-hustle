@@ -220,3 +220,8 @@ The bid refusals were compared with "earlier maximum 580 in 24 h" above. That wa
 ### Bid cap predictions, written 20:34 before EA accepts again
 
 If 1,000 in a rolling 24 h: refused until 02:10, then about 81 free by 03:00, 100 by 03:04, 200 by 04:50 (the hourly counts of today's 1,000: 02h 81, 03h 103, 04h 54, 05h 23, 06h 92, 07h 73). Refused tries may count too, which would delay it. If a daily counter resets at midnight UTC (02:00 here): accepted at 02:00 and not refused again before another 1,000. Anything accepted well before 02:00 means it is not a count of 1,000 a day. If accepted around 02:00 to 02:10, the test that separates the two is whether a second refusal comes around 81 to 100 bids into the next hour; a fully free run past 200 bids by 04:00 speaks for the midnight reset. One case stays one case.
+
+### 21:05, cycle 6 window and bid use
+
+- Cycle 6c: the mode log counts the short probe rounds while EA refuses bids as trading time (0.16 h so far with no bid accepted). Written before any reading: the window now opens at the first opening bid EA accepts after 19:40. No openings, closings or losses exist in it yet.
+- Where the bids went (Dec 1 02:09 to 19:30, 1,003 bid rows including three local ones without an EA answer): 159 denied with 461, 66 on the 7 wins, 770 on 139 lost auctions (696 of them on the 130 that ended above our cap), 8 on auctions not yet closed. The wins took 3, 4, 8, 9, 10, 14 and 18 bids. So cutting off after few bids would lose wins; a candidate for cycle 7, if a cap on bids is confirmed, is fewer bids per auction by raising in larger steps, not giving up earlier. Not started; 7 wins are too few to fit a rule on.
