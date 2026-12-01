@@ -86,3 +86,23 @@ Recipe change 05:14 (read-only, no restart): price ladders off and discovery eve
 - Profit of the held card at the true low after tax: 2,305; at the next listing (6,500): 2,875; at the ask (7,000): 3,350.
 - Sale odds per listing hour from follows since Nov 28 18:00 (low within 2 h, sold at the ask before the end): night (02-07) within +2% of the low 63% (n 1,441), +2-5% 49% (958), +5-10% 34% (1,385), +10-15% 22% (1,054), above 15% 7% (3,654). Evening (18-23): 76, 74, 55, 47, 19%. Our ask is +19% over the true low by the walk, +8% over 6,500.
 - Coins limited 2 of 38 rounds tonight, so a quicker sale would not have bought more. The ask is left as is; revisit if coins start to bind or at the evening peak.
+
+### Cycle 1, final (06:14, 107 opening bids; stopped at 100 as written, read at 107)
+
+- Near the end (<180 s): 14 accepted, 23 denied (62% denied). Later (180 s to 20 min): 39 accepted, 31 denied (44%). Difference 18 points, below the 30 the rule asks for; Fisher p = 0.10 (optimistic: waves). Inside the 12 rounds holding both: near 10 of 17 denied, later 11 of 29 (p = 0.23).
+- Result by the rule: **no conclusion** (at 44 bids the difference was 18 points too, so it did not move). The question is closed. Denials do look somewhat more common near the end, but the waves dominate, and 18 points on accepted bids cannot pay for the coins that early entry ties up. No parameter follows from cycle 1 alone.
+
+### Where the test stands, 06:15 (all measured, quoted low; the caveats above about the quote apply)
+
+51 auctions closed, 1 won (65% arm). Finals at or below 80% of the quoted low: 1 of 51; 85%: 9; 88%: 19; 90%: 26; 92%: 35; 95%: 46. The caps tested (50, 65, 80%) sit below where the rivals stop. If each auction that ended at or below 90% had been won at its final price (it would not have been: the price moves when we push), the mean profit at the quoted low after tax would be about 600 coins per auction. That is an upper bound from the finals alone, and it says nothing about the win rate.
+
+## Cycle 4: price cards from a walk, not from two pages
+
+Change: when a quote's second page is full (21 rows), up to 3 more capped searches find the true low; the resale price, the cap and the listing price come from the lower of the two. Searches only. Flag `--walk-low`. Effect measured, not assumed: for each priced card, quote low and walked low. Read at 40 walked cards: share where the walk is lower by 2% or more, median and p90 of the gap, searches per card. If under 10% differ by 2% or more, drop the walk and say so; otherwise keep it (a cap too high is a direct loss). This is an accuracy fix: it makes no claim about win rate or profit.
+
+## Cycle 5, written 06:16 before any of its data (starts after cycle 4 is read): how high should the cap be?
+
+Arms, drawn by trade id inside a round as now: 65% and 90% of the (walked) low, instead of 50/65/80. Reason: 1 win of 51 under the old caps, finals bunch at 85 to 95% of the low. The 90% arm is the profit regime of the old bot (it paid about its cap, at ~93% of the price, and won more when it bid near the end), so it is expected to win more and earn less per card.
+
+Measure per arm, among auctions where EA accepted the opening bid and that have closed: mean profit per closed auction, a win counted as 0.95 x the walked low minus the price paid (a loss counts 0), and separately the realized profit of sold cards. Also coins locked x minutes.
+Read at 60 closed auctions per arm. If the 90% arm's mean profit per closed auction is higher and the 95% bootstrap interval (clustered by round) of the difference excludes 0: adopt 90% alone and tune down from there. If the interval excludes 0 in the other direction: adopt 65% and stop raising caps. Otherwise keep both to 120 per arm, then decide on the point estimate and say the data is weak. Guard: if, after 10 wins in the 90% arm, the mean of (0.95 x walked low minus paid) is negative, stop that arm at once.
