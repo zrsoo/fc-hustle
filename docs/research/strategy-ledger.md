@@ -225,3 +225,18 @@ If 1,000 in a rolling 24 h: refused until 02:10, then about 81 free by 03:00, 10
 
 - Cycle 6c: the mode log counts the short probe rounds while EA refuses bids as trading time (0.16 h so far with no bid accepted). Written before any reading: the window now opens at the first opening bid EA accepts after 19:40. No openings, closings or losses exist in it yet.
 - Where the bids went (Dec 1 02:09 to 19:30, 1,003 bid rows: the 1,000 sent before the first refusal, that refusal at 19:30:02, and two that never reached EA): 159 denied with 461, 66 on the 7 wins, 770 on 139 lost auctions (696 of them on the 130 that ended above our cap), 8 on auctions not yet closed. The wins took 3, 4, 8, 9, 10, 14 and 18 bids. So cutting off after few bids would lose wins; a candidate for cycle 7, if a cap on bids is confirmed, is fewer bids per auction by raising in larger steps, not giving up earlier. Not started; 7 wins are too few to fit a rule on.
+
+### Cycle 7, written 21:20 before any data (the user's idea: raise in a ladder up to the cap)
+
+Question: under a limit on bids, which way of raising earns most per bid: one increment at a time (now), three rungs, or straight to the cap?
+
+What was looked at first (retrospective, not a test):
+- Replay of the 146 closed auctions of Dec 1 (7 wins), assuming rivals stop at the price they stopped at: three rungs use about half the bids, pay 2,800 more over the 7 wins (15,300 to 12,500 at the lows) and keep all 7 wins. The assumption is the weak point.
+- Read-only recordings (9,710 raises in 2,770 auctions): a raise seen as 5 or more steps ended the auction in 0 to 4% of cases against 3 to 5% for one step, so no sign that a big raise scares rivals off. Some of those are several bids between two polls, so this is weak.
+- Nov 20 to 22, real jumps to the cap: 136 of 395 won (34%), 3.2 bids per win, always paying the cap. Nov 20 before it, step by step: 5 of 55 (9%), 66 bids per win. Days and hours differ, so it is not a controlled comparison.
+
+Arms, drawn by a hash of 'style' and the trade id, one third each: **step** (next increment, as now), **ladder** (rungs at 50%, 75% and 100% of the cap: the smallest rung at or above the next legal bid, opening bid included), **cap** (straight to the cap, the first time). Caps, entry rule and timing are the same for all; cap stays 65% of the walked low.
+
+Sample: 40 closed auctions per arm (accepted opening bid, first bid after the launch). Measures: profit at the lows per accepted bid (main), profit per closed auction, bids per auction, coins tied up per win.
+Rule at 40 each, by bootstrap over auctions (10,000 resamples): adopt the arm whose profit per accepted bid beats step in at least 90% of resamples AND whose profit per closed auction is at least 75% of step's. If two pass, take the higher profit per closed auction. If none passes, continue to 100 each and decide on the point estimates.
+Guard: an arm with a negative mean profit per closed auction after 20 closed is stopped; caps at 65% of the low make a losing win unlikely. Cycle 6 continues on its own rule; the arms are balanced over its half hours.
