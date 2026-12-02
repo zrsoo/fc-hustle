@@ -1542,4 +1542,94 @@ class BidStyles(Base):
         ControllerConfig(bid_styles=('step', 'ladder', 'cap'), step_up=(0.5,))
 
 
+class LeanModes(Modes):
+    def test_no_data_collection(self):
+        h, _ = self.live(lean=True); mon = h.controller.monitor
+        h.controller._acquire(); n = len(h.ea.calls)
+        self.assertFalse(mon.reads()); self.assertFalse(mon.step(True))
+        mon.run(h.controller.journal.state()['batch_id'], h.clock.clock()+30)
+        self.assertEqual(len(h.ea.calls), n, 'no request from monitoring')
+
+    def test_a_hold_keeps_ea_answering_at_least_once_a_minute(self):
+        h, _ = self.live(lean=True); c = h.controller; c.denial_hold_until = h.clock.clock()+600
+        c.credit_view = (100000, h.clock.clock()); c.low_credit_maintenance = h.clock.clock()
+        starts = []
+        for _ in range(12):
+            n = len(h.ea.calls); c._acquisition_hold()
+            if len(h.ea.calls) > n: starts.append(h.clock.clock())
+        self.assertTrue(starts, 'some read in six minutes of hold')
+        gaps = [b-a for a, b in zip(starts, starts[1:])]
+        self.assertTrue(all(g <= 75 for g in gaps), gaps)
+        self.assertLess(len(starts), 9, 'fewer reads than one per 30 s slice')
+
+    def test_the_full_version_collects(self):
+        h, _ = self.live(); h.controller._acquire(); n = len(h.ea.calls)
+        h.controller.monitor.run(h.controller.journal.state()['batch_id'], h.clock.clock()+30)
+        self.assertGreater(len(h.ea.calls), n)
+
+
+class Lean(Base):
+    """Barebones load (config.lean): no data collection, our auctions read only near their end."""
+    def live(self, lean=True, expires=300, **values):
+        h = self.make(3, step_up=(0.5,), interleave=True, max_auction_seconds=1200, min_seconds_left=15,
+                      denial_pause=0, lean=lean, **values)
+        for r in h.ea.rows: r['expires'] = expires
+        h.controller._acquire()
+        return h
+
+    def statuses(self, h): return len(h.calls('status_batch'))
+
+    def advance(self, h, seconds, step=5):
+        end = h.clock.value+seconds
+        while h.clock.value < end:
+            h.controller.step(); h.clock.value += step
+
+    def test_no_reads_of_our_auctions_far_from_their_end(self):
+        h = self.live(); n = self.statuses(h)
+        h.clock.value += 1; h.controller.journal.checkpoint(phase='MANAGING')
+        for _ in range(6): h.controller._manage(); h.clock.value += 5
+        self.assertEqual(self.statuses(h), n, 'nothing read with 270 s left and EA answered recently')
+
+    def test_the_full_version_keeps_reading(self):
+        h = self.live(lean=False); n = self.statuses(h)
+        h.controller.journal.checkpoint(phase='MANAGING')
+        for _ in range(6): h.controller._manage(); h.clock.value += 5
+        self.assertGreater(self.statuses(h), n)
+
+    def test_a_heartbeat_read_when_nothing_was_sent_for_a_minute(self):
+        h = self.live(); h.controller.journal.checkpoint(phase='MANAGING'); n = self.statuses(h)
+        h.clock.value += 61; h.controller._manage()
+        self.assertEqual(self.statuses(h), n+1)
+        h.clock.value += 5; h.controller._manage()
+        self.assertEqual(self.statuses(h), n+1, 'and not again right after')
+
+    def test_near_the_end_reads_at_most_every_ten_seconds(self):
+        h = self.live(expires=40); h.controller.journal.checkpoint(phase='MANAGING'); n = self.statuses(h)
+        h.controller.lean_read = None
+        h.controller._manage(); first = self.statuses(h)
+        self.assertEqual(first, n+1)
+        h.clock.value += 4; h.controller._manage()
+        self.assertEqual(self.statuses(h), first, 'not within 10 s')
+        h.clock.value += 7; h.controller._manage()
+        self.assertEqual(self.statuses(h), first+1)
+
+    def test_an_outbid_auction_near_its_end_is_still_answered(self):
+        h = self.live(expires=40); c = h.controller; c.journal.checkpoint(phase='MANAGING'); c.lean_read = None
+        row = h.ea.rows[0]; row.update(bid_state='outbid', current_bid=row['current_bid']+300, expires=30)
+        n = len(rebids(h)); c._manage()
+        self.assertEqual(len(rebids(h)), n+1)
+
+    def test_an_auction_past_its_end_is_read_to_close_it(self):
+        h = self.live(expires=300); c = h.controller; c.journal.checkpoint(phase='MANAGING')
+        h.clock.value += 320
+        for r in h.ea.rows: r.update(trade_state='closed', bid_state='outbid', current_bid=99999, expires=-1)
+        n = len(h.metrics('AUCTION_CLOSED'))
+        for _ in range(4): c._manage(); h.clock.value += 11
+        self.assertGreater(len(h.metrics('AUCTION_CLOSED')), n)
+
+    def test_the_flag_defaults_off_and_must_be_a_bool(self):
+        self.assertFalse(ControllerConfig().lean)
+        with self.assertRaises(ValueError): ControllerConfig(lean=1)
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

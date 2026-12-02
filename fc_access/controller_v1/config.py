@@ -93,6 +93,8 @@ class ControllerConfig:
     overlap: bool = False
     # Ways to raise a bid, drawn per auction (controller.bid_style): step, ladder, cap.
     bid_styles: tuple = ()
+    # Barebones load (controller.LEAN_*): no data collection, our auctions read only near their end.
+    lean: bool = False
     # Price cards from a walk when a quote's second page is full (controller._walk_low).
     walk_low: bool = False
     # Runtime mode switch (monitor.py, step-up test only): two opening bids denied in a row,
@@ -164,6 +166,8 @@ class ControllerConfig:
             raise ValueError('invalid_controller_config')
         if (not isinstance(self.bid_styles, tuple) or len(self.bid_styles) != len(set(self.bid_styles)) or
                 set(self.bid_styles) - {'step', 'ladder', 'cap'} or self.bid_styles and not self.step_up):
+            raise ValueError('invalid_controller_config')
+        if type(self.lean) is not bool:
             raise ValueError('invalid_controller_config')
         if type(self.overlap) is not bool or self.overlap and not (self.step_up and self.interleave):
             raise ValueError('invalid_controller_config')

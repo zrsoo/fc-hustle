@@ -52,6 +52,12 @@ QUICK_BIDS = 2
 # Pause after EA refuses a bid for load (426, 429, 5xx): doubles from the first to the last
 # while every try is refused, and starts again after an accepted one.
 BID_THROTTLE_PAUSE = (60., 900.)
+# Lean (config.lean): our auctions are read only within LEAN_EDGE s of the soonest end we can
+# still answer, then at most every LEAN_POLL s (a rival's bid leaves about 30 s); otherwise only
+# when nothing was sent for LEAN_HEARTBEAT s (the watchdog wants a fresh EA answer every 90 s).
+LEAN_EDGE = 50.
+LEAN_POLL = 10.
+LEAN_HEARTBEAT = 60.
 QUICK_YIELD_WIN = 300.
 QUICK_YIELD_LATE = 600.
 QUICK_IDLE = 45.
@@ -139,6 +145,8 @@ class Controller:
         self.refused={};self.quick_hold=0.;self.win_since=None
         # Bids EA refused for load: until when no bid is sent, and the next pause.
         self.bid_hold_until=0.;self.bid_pause=BID_THROTTLE_PAUSE[0]
+        # Lean: when our auctions were last read.
+        self.lean_read=None
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
         self.lock=store.controller_lock
         if not self.lock.acquire(blocking=False):raise RuntimeError('controller_step_already_running')
@@ -1177,6 +1185,10 @@ class Controller:
                 self.clock()-self.credit_view[1]<HOLD_BALANCE_INTERVAL and
                 answered is not None and answered>=start):
             return True
+        # Lean: no read while something else reached EA within the heartbeat.
+        if (self.config.lean and self.credit_view is not None and self.clock()-self.credit_view[1]<HOLD_BALANCE_INTERVAL and
+                self._idle()<LEAN_HEARTBEAT):
+            return True
         try:
             balance=self.adapter.read(self.ids(),'balance')
             if balance['success']:
@@ -1268,6 +1280,57 @@ class Controller:
                 j.metric(m['batch_id'],'MAPPING_LOST',target=m['target'],state=m['state'])
         return True
 
+    def _idle(self):
+        """Seconds since the last request sent to EA."""
+        e=self.adapter.executor
+        return float('inf') if e.last_start is None else e.clock()-e.last_start
+
+    def _lean_read_due(self):
+        """Lean: read our auctions only near an end we can still answer, or one already past."""
+        if self._idle()>=LEAN_HEARTBEAT:return True
+        if self.lean_read is not None and self.clock()-self.lean_read<LEAN_POLL:return False
+        answer=self._soonest_end()
+        if answer is not None and answer<=LEAN_EDGE:return True
+        for m in self.journal.members():
+            if not self._needs_status(m):continue
+            proof=m.get('proof') or {};row=proof.get('row') or {}
+            if not proof.get('at') or row.get('expires') is None:return True
+            if (stamp(proof['at'])+timedelta(seconds=row['expires'])-self.now()).total_seconds()<=0:return True
+        return False
+
+    def _interleave_step(self, bid, submitted):
+        """After a managing cycle: open a round, a maintenance pass or a short round, or wait. True if it handed off."""
+        j=self.journal
+        soonest=self._soonest_end()
+        # Only a rebid actually sent is a live bidding war. An auction
+        # outbid beyond our cap cannot be rebid and must not block.
+        # Nothing actionable live (all priced out, or bid_at_cap): no window.
+        horizon=float('inf') if soonest is None else soonest
+        answer=self._answer_end()
+        quick=(self.config.overlap and (answer is None or answer>OVERLAP_MIN) and horizon<=self.config.interleave_window and
+               not self._quick_yields() and self._acquisition_blocked() is None and self._overlap_on())
+        if quick:
+            self.last_interleave_wait=None;self.quick=True
+            j.metric(bid,'INTERLEAVE',step='QUICK',soonest_end=soonest)
+            j.checkpoint(phase='ACQUIRING');return True
+        if submitted:wait='REBID_CYCLE'
+        elif horizon>self.config.maintenance_window and self._maintenance_due():
+            self.last_interleave_wait=None
+            j.metric(bid,'INTERLEAVE',step='MAINTENANCE',soonest_end=soonest)
+            j.checkpoint(phase='MAINTENANCE');return True
+        elif horizon<=self.config.interleave_window:wait='WINDOW'
+        else:
+            blocked=self._acquisition_blocked()
+            if blocked is None:
+                self.last_interleave_wait=None
+                j.metric(bid,'INTERLEAVE',step='ACQUIRING',soonest_end=soonest)
+                j.checkpoint(phase='ACQUIRING');return True
+            wait='ACQUISITION_HELD:'+blocked
+        if wait and wait!=self.last_interleave_wait:
+            j.metric(bid,'INTERLEAVE_WAIT',reason=wait,soonest_end=soonest)
+        self.last_interleave_wait=wait
+        return False
+
     def _manage(self):
         j=self.journal;members=j.members()
         if members and self.mapping_refresh_needed and not self._remap(members):return
@@ -1283,6 +1346,10 @@ class Controller:
         # a new exact physical inventory and current caps in this runtime.
         active=[m for m in members if m['state']!='PENDING_WIN' or not self.work.moved(m)]
         try:
+            if self.config.lean and not self._lean_read_due():
+                if self.config.interleave and self._interleave_step(bid,[]):return
+                return
+            self.lean_read=self.clock()
             active=[m for m in active if m['target']['trade_id'] not in self.unmapped]
             # A native status read takes at most 10 targets: read live members in
             # chunks (continuous acquisition can track more than one batch's 10).
@@ -1331,35 +1398,7 @@ class Controller:
                         after={m['target']['trade_id']:at for m,_,at in part})
                     for m,cid,_ in part:
                         if not readback or m['target'] in readback['missing']:j.abandon(cid)
-                if self.config.interleave:
-                    soonest=self._soonest_end()
-                    # Only a rebid actually sent is a live bidding war. An auction
-                    # outbid beyond our cap cannot be rebid and must not block.
-                    # Nothing actionable live (all priced out, or bid_at_cap): no window.
-                    horizon=float('inf') if soonest is None else soonest
-                    answer=self._answer_end()
-                    quick=(self.config.overlap and (answer is None or answer>OVERLAP_MIN) and horizon<=self.config.interleave_window and
-                           not self._quick_yields() and self._acquisition_blocked() is None and self._overlap_on())
-                    if quick:
-                        self.last_interleave_wait=None;self.quick=True
-                        j.metric(bid,'INTERLEAVE',step='QUICK',soonest_end=soonest)
-                        j.checkpoint(phase='ACQUIRING');return
-                    if submitted:wait='REBID_CYCLE'
-                    elif horizon>self.config.maintenance_window and self._maintenance_due():
-                        self.last_interleave_wait=None
-                        j.metric(bid,'INTERLEAVE',step='MAINTENANCE',soonest_end=soonest)
-                        j.checkpoint(phase='MAINTENANCE');return
-                    elif horizon<=self.config.interleave_window:wait='WINDOW'
-                    else:
-                        blocked=self._acquisition_blocked()
-                        if blocked is None:
-                            self.last_interleave_wait=None
-                            j.metric(bid,'INTERLEAVE',step='ACQUIRING',soonest_end=soonest)
-                            j.checkpoint(phase='ACQUIRING');return
-                        wait='ACQUISITION_HELD:'+blocked
-                    if wait and wait!=self.last_interleave_wait:
-                        j.metric(bid,'INTERLEAVE_WAIT',reason=wait,soonest_end=soonest)
-                    self.last_interleave_wait=wait
+                if self.config.interleave and self._interleave_step(bid,submitted):return
             if not j.members():j.update_batch(bid,state='SETTLED')
             if not any(self._needs_status(m) for m in j.members()):j.checkpoint(phase='MAINTENANCE')
         finally:

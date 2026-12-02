@@ -95,6 +95,7 @@ class Monitor:
     def reads(self):
         """One status read of something that is due. Never a search. True if it read."""
         r, col = self.recipe, self.collector
+        if self.c.config.lean: return False  # lean: no data collection
         if r['holdout'] and self.c.holdout and self.c.holdout.step(): return True
         if r['follow'] and col.follow_due(first=True): return True
         if r['watch'] and col.watch_run < WATCH_RUN and col.watch_step():
@@ -105,6 +106,7 @@ class Monitor:
     def step(self, searches):
         """One unit of work. True if it did something."""
         col, r = self.collector, self.recipe
+        if self.c.config.lean: return False
         if self.reads(): return True
         if searches:
             if self.c.clock() >= col.next_discovery and self.allow(DISCOVERY_ROOM):

@@ -186,6 +186,7 @@ def launch(a, p=None):
     if a.walk_low: service += ['--walk-low']
     if a.overlap: service += ['--overlap']
     if a.bid_styles: service += ['--bid-styles', a.bid_styles]
+    if a.lean: service += ['--lean']
     if a.recipe: service += ['--recipe', a.recipe]
     if a.rank_bands: service += ['--rank-bands']
     if a.stored_price_rules: service += ['--stored-price-rules']
@@ -203,7 +204,7 @@ def launch(a, p=None):
                   auth_measure=a.auth_measure, margin=a.margin, list_markup=a.list_markup, bands=a.bands,
                   max_auction_seconds=a.max_auction_seconds, search_budget=a.search_budget,
                   low_credit_hold=a.low_credit_hold, coin_reservation=a.coin_reservation,
-                  interleave=a.interleave, watch_reserve=a.watch_reserve, bid_at_cap=a.bid_at_cap, step_up=a.step_up, holdout=a.holdout, overlap=a.overlap, bid_styles=a.bid_styles, walk_low=a.walk_low, modes=a.modes, recipe=a.recipe,
+                  interleave=a.interleave, watch_reserve=a.watch_reserve, bid_at_cap=a.bid_at_cap, step_up=a.step_up, holdout=a.holdout, overlap=a.overlap, bid_styles=a.bid_styles, lean=a.lean, walk_low=a.walk_low, modes=a.modes, recipe=a.recipe,
                   rank_bands=a.rank_bands, stored_price_rules=a.stored_price_rules,
                   min_seconds_left=a.min_seconds_left, relist_interval=a.relist_interval,
                   quote_max_age=a.quote_max_age, market_budget=a.market_budget,
@@ -439,7 +440,7 @@ def summarize(p, events=15):
     samples = lines(p['monitor']/f'samples-{generation}.jsonl')
     incidents = [i for i in lines(p['incidents']) if i['generation'] == generation]
     first = lines(p['launches'])[0]['at']
-    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'overlap', 'bid_styles', 'walk_low', 'modes', 'recipe', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
+    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'overlap', 'bid_styles', 'lean', 'walk_low', 'modes', 'recipe', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
                trading=dict(this_run=trading(p['base'], launch_row['at']), since_first_launch=trading(p['base'], first),
                             all_time=trading(p['base'], None)),
                watcher_alive=bool(watcher_alive(p)), samples=len(samples),
@@ -547,6 +548,7 @@ def parser():
     l.add_argument('--coin-reservation', action='store_true', help='admit auctions only if spendable coins cover their cap')
     l.add_argument('--interleave', action='store_true', help='acquire and maintain in quiet windows while managing')
     l.add_argument('--watch-reserve', type=int, default=1, help='clear lost watch-list entries while fewer slots are free')
+    l.add_argument('--lean', action='store_true', help='barebones load: no data collection, our auctions read only near their end')
     l.add_argument('--bid-styles', default='', help='ways to raise a bid, drawn per auction: step,ladder,cap')
     l.add_argument('--overlap', action='store_true', help='short rounds during bidding wars, alternating by half hour')
     l.add_argument('--walk-low', action='store_true', help='price cards from a walk when a quote page is full')
