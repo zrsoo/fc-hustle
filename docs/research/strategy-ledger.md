@@ -283,3 +283,8 @@ Bid refusals, written 02:10 before the next try (due about 02:13): refused also 
 - The rule asks 15 per side; at 20% of draws the 8-minute side needs about 50 more blocks, several days. Outcome recorded now, cycle stays open as the plan says.
 - What it would lead to: keep 2-minute tries. Still not known whether faster tries end blocks or only see their end sooner; either way they find the end sooner, which is what pays. The cost now matters more: each try is a bid, so under a daily bid limit of about 1,000, a 9-hour blocked day at one try per 2 minutes uses about 270 bids. For the barebones version: tries every 2 minutes, counted against the bid budget.
 - Bid limit: 200 bids since 02:13, no load refusal.
+
+### Bid limit settled, 03:56
+
+248 bids from 02:13 to 03:54 (219 accepted, 22 denied with 461, 7 unconfirmed) and no load refusal. A rolling 24 h limit of 1,000 would have allowed only about as many as had left the window (100 by 03:04, 200 by 04:50), so it is ruled out for any count that includes our accepted bids. What fits: a daily bid count that resets at midnight UTC (02:00 here), about 1,000 bids (the refusals began at the 1,001st). One day's evidence; if the next refusal comes near 1,000 bids after 02:00, it is confirmed.
+What it would lead to: plan bids per UTC day, about 1,000 from 02:00 Romania time (03:00 in summer time), and spend them where profit per bid is highest. Rebids are most of them: 150 of tonight's 248, 78 of them in the 18 minutes since 03:37, during an "off" half hour of cycle 6 (one opening round in that time, the rest waiting on wars).
