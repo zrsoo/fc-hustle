@@ -86,6 +86,42 @@ for i,defn,paid,bn,at in held:
 print('PROFIT since 02:09: realized %+d on %d sold | unrealized conservative %+d on %d cards held (paid %d, newest lows up to %.0f min old), at asking price %+d'%(
     t['realized_profit'],t['sold'],cons,len(held),sum(h[2] for h in held),oldest/60,t['unrealized_at_buy_now']))
 
+
+# P&L reset (user, 2026-12-02 23:20 Romania): a new count from P0. Only cards bought (won) after P0
+# count in it; cards bought before stay in the old count and are shown apart until sold.
+P0='2026-12-02T21:20:00'
+sold_price={}
+for b,r,state,at in d.execute("select body,before_read,state,at from c4_work where state='CONFIRMED'"):
+    b=json.loads(b)
+    if b['operation']=='clear_sold':
+        for row in (json.loads(r).get('result') or {}).get('auctions') or []:
+            if row.get('trade_state')=='closed' and row.get('current_bid',0)>0: sold_price[row['item']['item_id']]=(row['current_bid'],at)
+wins_at={x['target']['item_id']:x['at'] for x in M['WIN_VERIFIED']}
+def bought_at(i,v): return wins_at.get(i) or v[3]
+new_real=0;new_sold=0;new_held=[];old_held=[];old_sold=[]
+for i,v in listed.items():
+    defn,paid,bn,at=v
+    if i in sold_price:
+        p=int(.95*sold_price[i][0])-paid
+        if bought_at(i,v)>=P0: new_real+=p;new_sold+=1
+        elif sold_price[i][1]>=P0: old_sold.append((defn,p))
+        continue
+    if at<T0: continue
+    (new_held if bought_at(i,v)>=P0 else old_held).append((i,defn,paid,bn))
+for x in M['WIN_VERIFIED']:
+    i=x['target']['item_id']
+    if i not in listed and i not in sold_price and x['at']>=P0: new_held.append((i,x['target']['definition_id'],x['paid'],None))
+def unreal(rows):
+    c=0;a=0
+    for i,defn,paid,bn in rows:
+        l,_=low(defn); c+=(int(.95*l)-paid) if l else -paid; a+=(int(.95*bn)-paid) if bn else 0
+    return c,a
+nc,na=unreal(new_held); oc,oa=unreal(old_held)
+print('P&L since reset 23:20 Dec 2: realized %+d on %d sold | unrealized conservative %+d on %d cards held (paid %d), at asking price %+d'%(
+    new_real,new_sold,nc,len(new_held),sum(h[2] for h in new_held),na))
+print('   before the reset: %d card(s) still held, unrealized conservative %+d, at asking price %+d; sold since the reset: %s'%(
+    len(old_held),oc,oa,old_sold or 'none'))
+
 # cycle 2: finals below half the quoted low, auctions we took part in vs the randomly skipped control group
 C2='2026-12-01T02:42:00'
 try:
