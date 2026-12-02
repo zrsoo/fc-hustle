@@ -1627,6 +1627,26 @@ class Lean(Base):
         for _ in range(4): c._manage(); h.clock.value += 11
         self.assertGreater(len(h.metrics('AUCTION_CLOSED')), n)
 
+    def test_after_a_round_with_nothing_eligible_the_next_waits(self):
+        h = self.live(); c = h.controller
+        for r in h.ea.rows: r['trade_state'] = 'closed'
+        c.journal.checkpoint(phase='ACQUIRING'); c.round_hold = 0.
+        n = len(discoveries(h)); c._acquire()
+        self.assertEqual(h.metrics('ACQUISITION')[-1]['eligible'], 0)
+        self.assertGreater(c.round_hold, h.clock.clock())
+        d = len(discoveries(h))
+        for _ in range(10): c.step(); h.clock.value += 1
+        self.assertEqual(len(discoveries(h)), d, 'no round within 30 s')
+        h.clock.value += 25
+        for _ in range(6): c.step()
+        self.assertGreater(len(discoveries(h)), d)
+
+    def test_the_full_version_does_not_wait(self):
+        h = self.live(lean=False); c = h.controller
+        for r in h.ea.rows: r['trade_state'] = 'closed'
+        c._acquire()
+        self.assertFalse(c._lean_wait())
+
     def test_the_flag_defaults_off_and_must_be_a_bool(self):
         self.assertFalse(ControllerConfig().lean)
         with self.assertRaises(ValueError): ControllerConfig(lean=1)

@@ -58,6 +58,9 @@ BID_THROTTLE_PAUSE = (60., 900.)
 LEAN_EDGE = 50.
 LEAN_POLL = 10.
 LEAN_HEARTBEAT = 60.
+# Lean: after a round that found nothing to bid on, the next waits this long (each round is
+# about four requests; live 2026-12-02 07:45-07:55, 33 empty rounds made 132 of 168 requests).
+LEAN_EMPTY_WAIT = 30.
 QUICK_YIELD_WIN = 300.
 QUICK_YIELD_LATE = 600.
 QUICK_IDLE = 45.
@@ -146,7 +149,7 @@ class Controller:
         # Bids EA refused for load: until when no bid is sent, and the next pause.
         self.bid_hold_until=0.;self.bid_pause=BID_THROTTLE_PAUSE[0]
         # Lean: when our auctions were last read.
-        self.lean_read=None
+        self.lean_read=None;self.round_hold=0.
         self.pricing=PricingService(self.native,ids,cache,fetch=self._pricing_fetch)
         self.lock=store.controller_lock
         if not self.lock.acquire(blocking=False):raise RuntimeError('controller_step_already_running')
@@ -240,6 +243,7 @@ class Controller:
             elif self._window_closed():pass
             elif self._gap_wait():pass
             elif self._acquisition_hold():pass
+            elif self._lean_wait():pass
             else:self._acquire()
             return self.status()
         finally:self.lock.release()
@@ -509,6 +513,7 @@ class Controller:
             end=self.clock()
             price={k:v-price_before.get(k,0) for k,v in self.market.stats.items()}
             if quick and not attempted:self.quick_hold=self.clock()+QUICK_IDLE
+            if self.config.lean and not n_eligible:self.round_hold=self.clock()+LEAN_EMPTY_WAIT
             j.metric(bid,'ACQUISITION',elapsed=end-start,price_calls=price['helper_calls']+price['caps_calls'],
                      tick_hits=price['tick_hits'],caps_hits=price['caps_hits'],burst_elapsed=(handoff or end)-burst if burst is not None else 0,
                      handoff_elapsed=end-handoff if handoff is not None else 0,expiry_misses=expiry_misses,
@@ -1279,6 +1284,14 @@ class Controller:
                 self.unmapped.add(trade)
                 j.metric(m['batch_id'],'MAPPING_LOST',target=m['target'],state=m['state'])
         return True
+
+    def _lean_wait(self):
+        """Lean: no new round soon after one that found nothing; our auctions are still managed."""
+        if not self.config.lean or self.clock()>=self.round_hold:return False
+        self.quick=False
+        if any(self._needs_status(m) for m in self.journal.members()):
+            self.journal.checkpoint(phase='MANAGING');return True
+        self.sleep(min(1.,self.round_hold-self.clock()));return True
 
     def _idle(self):
         """Seconds since the last request sent to EA."""
