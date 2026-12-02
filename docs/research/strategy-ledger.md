@@ -276,3 +276,10 @@ Bid refusals, written 02:10 before the next try (due about 02:13): refused also 
 - Cycle 7 so far: 11 closed (5 step, 2 ladder, 4 cap), all lost above our cap, no win.
 
 03:37 reading (cycle 7 context): 54 closed in cycle 7 since 02:30 (16 step, 22 ladder, 16 cap), none at or below our cap. The control group explains it: of 104 control auctions seen since 02:13 that have ended (82 holdout, 12 short of coins, 10 denied), **none** ended at or below our cap and none below half the low, against 13.7% at or below the cap before 18:00 on Dec 1 and 9.7% after it. So tonight the market gives nothing at 65% of the low; zero wins says nothing about the ways of raising. Bids per closed auction so far: step 4.3, ladder 2.3, cap 1.1 (answered bids). Bid limit: 163 bids since 02:13, no load refusal.
+
+### Cycle 3 reading, 03:46 (2-minute side complete, 8-minute side not)
+
+- 2-minute tries: 15 ended blocks (the rule's number), mean 6.2 min, median 4.8. 8-minute tries: 5 ended blocks, mean 63.5, median 50.4 (unchanged since the early deviation made the 8-minute side 20% of draws). Permutation over the 20: none of 20,000 shuffles gave a gap this large (p below 0.0001).
+- The rule asks 15 per side; at 20% of draws the 8-minute side needs about 50 more blocks, several days. Outcome recorded now, cycle stays open as the plan says.
+- What it would lead to: keep 2-minute tries. Still not known whether faster tries end blocks or only see their end sooner; either way they find the end sooner, which is what pays. The cost now matters more: each try is a bid, so under a daily bid limit of about 1,000, a 9-hour blocked day at one try per 2 minutes uses about 270 bids. For the barebones version: tries every 2 minutes, counted against the bid budget.
+- Bid limit: 200 bids since 02:13, no load refusal.
