@@ -314,3 +314,5 @@ Lean load at 05:25 (34 minutes, 562 requests, 985 per hour against 1,202 per tra
 - Why no wins: the control group shows nothing at all ended at or below 65% of the low tonight (0 of 104 since 02:13), so the market, not the way of raising, kept wins at zero. The cycle has tested only cost so far. What it would lead to now: nothing to change; if wins stay equal, cap uses about a quarter of step's bids, which matters under the daily limit of about 1,000.
 
 Lean, 08:00: rounds that found nothing to bid on ran back to back (every about 8 s, four requests each: discovery, watch list, transfer list, balance). 07:45 to 07:55: 33 empty rounds, 132 of 168 requests; since 04:50, 89 of 194 rounds were empty. Lean now waits 30 s after an empty round (our auctions are still managed meanwhile). Part of finishing the barebones version, lean only; the full version is unchanged. Expected: idle load from about 800 to about 250 requests per hour; a new auction is found at most about 30 s later.
+
+Relaunched 08:11 with 89a5251 (lean waits 30 s after an empty round), after a drain with nothing to answer (one auction already past our cap). Sign-in without a prompt.
