@@ -1563,6 +1563,38 @@ class BidHoldCollects(Modes):
         self.assertEqual(len(h.calls('search')), n)
 
 
+class EntryShare(Base):
+    """The step-up entry limit (config.entry_share): default 35% of the low; 1.0 leaves only the cap."""
+    def candidates(self, share, current):
+        h = self.make(3, step_up=(0.65,), bid_styles=('cap',), entry_share=share)
+        for r in h.ea.rows: r.update(current_bid=current, expires=200)
+        h.controller._acquire()
+        return h.calls('bid')
+
+    def low(self):
+        h = self.make(1, step_up=(0.65,)); h.controller._acquire()
+        return h.metrics('BID')[0]['cap']/0.65 if h.metrics('BID') else None
+
+    def test_default_is_35_percent(self):
+        self.assertEqual(ControllerConfig().entry_share, 0.35)
+
+    def test_a_high_current_bid_is_skipped_at_35_and_taken_at_1(self):
+        low = self.low(); self.assertIsNotNone(low)
+        current = int(low*0.5)//100*100
+        self.assertEqual(self.candidates(0.35, current), [], 'next bid above 35% of the low: skipped')
+        bids = self.candidates(1.0, current)
+        self.assertTrue(bids, 'with 1.0 only the cap limits entry')
+        p = bids[0]['command']['params']; self.assertEqual(p['amount'], p['cap']//100*100)
+
+    def test_the_cap_still_limits_entry(self):
+        low = self.low(); current = int(low*0.7)//100*100
+        self.assertEqual(self.candidates(1.0, current), [], 'next bid above the cap: never entered')
+
+    def test_invalid_values_are_refused(self):
+        for bad in (0, -0.1, 1.5, True, '0.5'):
+            with self.assertRaises(ValueError): ControllerConfig(entry_share=bad)
+
+
 class LeanModes(Modes):
     def test_no_data_collection(self):
         h, _ = self.live(lean=True); mon = h.controller.monitor

@@ -95,6 +95,9 @@ class ControllerConfig:
     bid_styles: tuple = ()
     # Barebones load (controller.LEAN_*): no data collection, our auctions read only near their end.
     lean: bool = False
+    # Step-up test: enter only while the next bid is at most this share of the card's low
+    # (controller.STEP_UP_ENTRY by default). 1.0 leaves only the cap (user 2026-12-02).
+    entry_share: float = 0.35
     # Price cards from a walk when a quote's second page is full (controller._walk_low).
     walk_low: bool = False
     # Runtime mode switch (monitor.py, step-up test only): two opening bids denied in a row,
@@ -166,6 +169,9 @@ class ControllerConfig:
             raise ValueError('invalid_controller_config')
         if (not isinstance(self.bid_styles, tuple) or len(self.bid_styles) != len(set(self.bid_styles)) or
                 set(self.bid_styles) - {'step', 'ladder', 'cap'} or self.bid_styles and not self.step_up):
+            raise ValueError('invalid_controller_config')
+        if (isinstance(self.entry_share, bool) or not isinstance(self.entry_share, (int, float)) or
+                not 0 < self.entry_share <= 1):
             raise ValueError('invalid_controller_config')
         if type(self.lean) is not bool:
             raise ValueError('invalid_controller_config')

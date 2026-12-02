@@ -380,7 +380,7 @@ class Controller:
                     arm=step_up_arm(t['trade_id'],self.config.step_up)
                     # Rounded down to a 50-coin value first: those ticks are stored.
                     cap=min(cap,rules.floor(int(arm*resale)//50*50) or 0)
-                    if minimum>min(cap,STEP_UP_ENTRY*resale):continue
+                    if minimum>min(cap,self.config.entry_share*resale):continue
                     extra['arm']=arm
                 eligible.append(dict(target=t,row=row,read_id=discovery['command_id'],observed_at=at,
                     deadline=(stamp(at)+timedelta(seconds=row['expires'])).isoformat(),minimum=minimum,**extra,
@@ -612,7 +612,7 @@ class Controller:
             if row['trade_state']!='active' or row['bid_state'] not in {'none','outbid'} or row['item']['untradeable'] is not False or remaining<=self.config.min_seconds_left or minimum is None or minimum>old['cap'] or row['buy_now_price'] and minimum>=row['buy_now_price']:
                 self._refuse(old)
                 self.journal.metric(bid,'INITIAL_SKIPPED',target=old['target'],reason='PRE_BURST_NOT_ELIGIBLE');continue
-            if 'arm' in old and minimum>STEP_UP_ENTRY*old['resale_price']:
+            if 'arm' in old and minimum>self.config.entry_share*old['resale_price']:
                 self._refuse(old)
                 self.journal.metric(bid,'INITIAL_SKIPPED',target=old['target'],reason='STEP_UP_ENTRY');continue
             candidate=deepcopy(old)
