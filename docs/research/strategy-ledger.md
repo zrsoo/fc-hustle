@@ -269,3 +269,8 @@ Bid refusals, written 02:10 before the next try (due about 02:13): refused also 
 - So the refusals lasted 19:30:02 to between 01:57 and 02:13. Their end falls on the midnight-UTC reset (02:00), and it also fits a rolling 24 h count that leaves out refused tries (at 02:13 one of Dec 1's 1,000 had left the window: 999). Not fitted: all requests (refused at 22,402 to 23,853, accepted at 22,414), status reads (16,118 at the first acceptance, far above the old peak) and a rolling count that includes refused tries (1,035).
 - Telling the two apart, written before reading: a rolling count lets only about as many bids through as have left the window (5 by 02:18, 30 by 02:34, 50 by 02:49, 100 by 03:04, 200 by 04:50), so refusals would return within the hour at our pace; a midnight reset allows about 1,000 before the next refusal. Per the user's plan, the next refusal for load starts the barebones version.
 - 461 tries from 02:13 to 02:28 belong to cycle 3 as an ordinary block.
+
+02:45 readings:
+- Bid limit: 54 bids since 02:13 (28 openings and 17 rebids accepted, 9 denied with 461), no load refusal. About 40 of Dec 1's bids had left the 24 h window by 02:42, so a rolling count of all answered bids would have refused by now; one more hour at this pace settles it.
+- Coins became a limit within 12 minutes of trading: 17 live auctions at 02:42, 2,628 spendable (36,978 in the account), 8 of 23 rounds since 02:30 skipped candidates for coins and 6 more held for coins. Cap-style auctions reserve their whole cap at once. This affects cycle 6 (openings per hour can be capped by coins, not by the lane) and cycle 7 (coins tied per win is one of its measures).
+- Cycle 7 so far: 11 closed (5 step, 2 ladder, 4 cap), all lost above our cap, no win.
