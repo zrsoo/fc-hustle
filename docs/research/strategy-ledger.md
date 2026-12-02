@@ -302,3 +302,5 @@ Settings, from the cycles:
 - Cycle 6: not settled (on 118 openings per trading hour over 0.41 h, off 54 over 0.65 h; the rule needs 3 h each). Keeps alternating.
 - Cycle 7: not settled (82 closed, no win in any way because nothing ended under the cap tonight). Keeps all three ways at a third each.
 - Cap 65% of the walked low, listings at +500, bands and everything else unchanged.
+
+Lean deployed 04:50 Dec 2 (commit 32f6cf0), after a drain with nothing live: `--lean`, no `--holdout`, recipe probe_fast_share 1.0 (holdout, watch and follow off in the recipe too). Sign-in without a prompt. The full version stays available: the same command without `--lean` and with `--holdout`, recipe as before.
