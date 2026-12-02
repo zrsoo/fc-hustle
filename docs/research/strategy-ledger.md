@@ -324,6 +324,6 @@ First win of cycle 7 (08:48): ladder style, card 259287, opening bid 2,400 (the 
 ### Cycle 7 at 100 each (11:05)
 
 - Closed: step 111, ladder 106, cap 104. Won: 0, 1, 0. Profit at the lows: 0, +4,630 (at the 08:55 low; the low walked at 10:55 gives +4,440), 0. Answered bids per closed auction: step 3.9, ladder 2.0, cap 1.2.
-- Rule (40 each) not met; at 100 each the rule says decide on the point estimates. Point estimate: ladder is best on profit per bid and per closed auction; cap is cheapest in bids. Bootstrap: ladder beats step in about 63% of resamples, far from the 90% the adoption test wanted; the whole difference is one win.
+- Rule (40 each) not met; at 100 each the rule says decide on the point estimates. Point estimate: ladder is best on profit per bid and per closed auction; cap is cheapest in bids. Bootstrap: ladder beats step in 64% of 10,000 resamples, far from the 90% the adoption test wanted; the whole difference is one win.
 - Context: nothing ended at or below the cap in the control group overnight (1 of 200), so the test ran in a market with almost no wins to be had.
 - What it would lead to: raise in ladders (50, 75, 100% of the cap) for all auctions. Not applied (the user's plan: record only); the cycle keeps running on the three ways, which costs little because all three ways keep the same cap.
