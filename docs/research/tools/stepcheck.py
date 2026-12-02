@@ -186,4 +186,4 @@ if C7:
     for sty in('step','ladder','cap'):
         z=[v for v in M['AUCTION_CLOSED'] if v['at']>=C7 and v['target']['trade_id'] in F7 and v.get('style')==sty]
         w=[v for v in z if v['outcome']=='WON']; pr=sum(.95*v['resale_price']-v['final_price'] for v in w); nb=sum(v['bids']-v['unconfirmed'] for v in z)
-        print('cycle7',sty,'closed',len(z),'won',len(w),'bids accepted on them',nb,'profit at lows',round(pr),'per accepted bid %.0f'%(pr/nb) if nb else '-','per closed %.0f'%(pr/len(z)) if z else '-','paid/low',[round(v['final_price']/v['resale_price'],2) for v in w],'lost above cap',sum(v['above_cap'] for v in z if v['outcome']!='WON'),'| all accepted bids',N7[sty],'not accepted',D7[sty])
+        print('cycle7',sty,'closed',len(z),'won',len(w),'bids answered on them (accepted or denied)',nb,'profit at lows',round(pr),'per accepted bid %.0f'%(pr/nb) if nb else '-','per closed %.0f'%(pr/len(z)) if z else '-','paid/low',[round(v['final_price']/v['resale_price'],2) for v in w],'lost above cap',sum(v['above_cap'] for v in z if v['outcome']!='WON'),'| all accepted bids',N7[sty],'not accepted',D7[sty])
