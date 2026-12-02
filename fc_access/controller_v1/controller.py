@@ -1174,7 +1174,7 @@ class Controller:
         start=self.clock();end=start+min(remaining,30)
         # Relist-only keeps the full market data collection (searches, never bids).
         if self.monitor is not None:
-            self.monitor.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'} and self.clock()>=self.bid_hold_until)
+            self.monitor.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'})
         elif self.collector is not None:
             self.collector.run(bid,end-3,searches=reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'})
         elif reason not in {'SEARCH_THROTTLED','SEARCH_BUDGET'}:self._collect_market(bid,end-3)
@@ -1393,7 +1393,7 @@ class Controller:
                     soonest=self._soonest_end()
                     if self.monitor and soonest is None and self._idle_for_monitor():
                         # Nothing live can still be answered (all past our cap): use the hold fully.
-                        self.monitor.run(bid,self.clock()+MONITOR_SLICE,searches=self.clock()>=max(self.search_hold_until,self.bid_hold_until) and not(
+                        self.monitor.run(bid,self.clock()+MONITOR_SLICE,searches=self.clock()>=self.search_hold_until and not(
                             self.config.search_budget and self.searches_last_hour()>=self.config.search_budget))
                     elif self.monitor and (soonest is None or soonest>8):self.monitor.quick(bid)
                     elif self.holdout and not self.monitor:self.holdout.step()

@@ -1542,6 +1542,27 @@ class BidStyles(Base):
         ControllerConfig(bid_styles=('step', 'ladder', 'cap'), step_up=(0.5,))
 
 
+class BidHoldCollects(Modes):
+    """Searches are their own EA limit: while bids are paused (daily bid limit), monitoring keeps searching."""
+    def test_monitoring_searches_while_bids_are_paused(self):
+        h, _ = self.live(); c = h.controller
+        c.bid_hold_until = h.clock.clock()+600; c.credit_view = (100000, h.clock.clock())
+        c.low_credit_maintenance = h.clock.clock()
+        n = len(h.calls('search'))
+        for _ in range(3): c._acquisition_hold()
+        self.assertEqual(h.metrics('ACQUISITION_HOLD')[-1]['reason'], 'BID_THROTTLED')
+        self.assertGreater(len(h.calls('search')), n, 'discovery runs during a bid hold')
+        self.assertEqual(len(h.calls('bid')), 0)
+
+    def test_not_while_searches_are_throttled(self):
+        h, _ = self.live(); c = h.controller
+        c.bid_hold_until = h.clock.clock()+600; c.search_hold_until = h.clock.clock()+600
+        c.credit_view = (100000, h.clock.clock()); c.low_credit_maintenance = h.clock.clock()
+        n = len(h.calls('search'))
+        for _ in range(3): c._acquisition_hold()
+        self.assertEqual(len(h.calls('search')), n)
+
+
 class LeanModes(Modes):
     def test_no_data_collection(self):
         h, _ = self.live(lean=True); mon = h.controller.monitor
