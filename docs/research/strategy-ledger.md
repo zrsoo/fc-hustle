@@ -288,3 +288,17 @@ Bid refusals, written 02:10 before the next try (due about 02:13): refused also 
 
 248 bids from 02:13 to 03:54 (219 accepted, 22 denied with 461, 7 unconfirmed) and no load refusal. A rolling 24 h limit of 1,000 would have allowed only about as many as had left the window (100 by 03:04, 200 by 04:50), so it is ruled out for any count that includes our accepted bids. What fits: a daily bid count that resets at midnight UTC (02:00 here), about 1,000 bids (the refusals began at the 1,001st). One day's evidence; if the next refusal comes near 1,000 bids after 02:00, it is confirmed.
 What it would lead to: plan bids per UTC day, about 1,000 from 02:00 Romania time (03:00 in summer time), and spend them where profit per bid is highest. Rebids are most of them: 150 of tonight's 248, 78 of them in the 18 minutes since 03:37, during an "off" half hour of cycle 6 (one opening round in that time, the rest waiting on wars).
+
+### Barebones version ("lean"), decided 04:40 Dec 2 (user: "a normal 461 denial does count, build and deploy it")
+
+The user counts the ordinary 461 denial blocks as a ban, so the barebones version is built and deployed now, as a flag (`--lean`, off by default; the full version stays as it is).
+What lean changes (load measured Dec 1: 1,202 requests per trading hour, 1,536 per blocked hour, 93% of blocked status reads data only):
+- No data collection: no control group (`--holdout` off), no late watch, no follows, no monitoring discovery or ladders. Nothing for cycle 2-type comparisons any more.
+- Our auctions are read only when it matters: a status read when the soonest auction we can still answer is within 50 s of its end, then at most every 10 s (a rival's bid leaves about 30 s, so at least 18 s remain to answer); otherwise none, except a read when nothing was sent for 60 s (the watchdog needs a fresh EA answer every 90 s). The read right after our own bid stays.
+- While waiting in a hold, a balance read only when nothing else was sent for 60 s (was every 30 s).
+- Unchanged: opening rounds (discovery, watch list, transfer list, balance, the check before bids), pricing and the walk, maintenance, bids, all safety rules.
+Settings, from the cycles:
+- Cycle 3: retries every 2 minutes in every block (recipe probe_fast_share 1.0). 2-minute side 16 ended blocks, mean 6.4 min; 8-minute side 6, mean 54.4; permutation p < 0.0001. The 8-minute side did not reach 15; adopted on the size of the gap, recorded as a deviation from the rule. Cycle 3 closes.
+- Cycle 6: not settled (on 118 openings per trading hour over 0.41 h, off 54 over 0.65 h; the rule needs 3 h each). Keeps alternating.
+- Cycle 7: not settled (82 closed, no win in any way because nothing ended under the cap tonight). Keeps all three ways at a third each.
+- Cap 65% of the walked low, listings at +500, bands and everything else unchanged.
