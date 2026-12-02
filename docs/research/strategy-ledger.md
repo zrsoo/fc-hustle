@@ -327,3 +327,8 @@ First win of cycle 7 (08:48): ladder style, card 259287, opening bid 2,400 (the 
 - Rule (40 each) not met; at 100 each the rule says decide on the point estimates. Point estimate: ladder is best on profit per bid and per closed auction; cap is cheapest in bids. Bootstrap: ladder beats step in 64% of 10,000 resamples, far from the 90% the adoption test wanted; the whole difference is one win.
 - Context: nothing ended at or below the cap in the control group overnight (1 of 200), so the test ran in a market with almost no wins to be had.
 - What it would lead to: raise in ladders (50, 75, 100% of the cap) for all auctions. Not applied (the user's plan: record only); the cycle keeps running on the three ways, which costs little because all three ways keep the same cap.
+
+### Bid limit confirmed, 13:15 Dec 2
+
+Bids on the wire since 02:00 (midnight UTC): the 1,000th at 13:06:16 (accepted rebid), the 1,001st at 13:06:30 refused with 512, then 512, 521, 521 on the probe tries. On Dec 1 the refusals began at the 1,001st bid too (19:30:02). Two days, the same count: **EA allows 1,000 bid requests per UTC day** (counting accepted, 461-denied and unconfirmed ones; refused tries after the limit do not seem to delay the reset, see Dec 1 to 2). Expect bids back at the 02:00 Romania reset (03:00 in summer time).
+What it leads to: bids are the scarce resource, about 1,000 a day; today they lasted 02:00 to 13:06. Every way of spending fewer bids per profit matters: denied opening tries (147 today, 15%), raises (420), and the ways of raising (cycle 7: step 3.7 answered bids per closed auction, ladder 1.8, cap 1.2). The bot needs nothing new to wait: it pauses bids (15-minute tries at most) and keeps listing and maintenance running until the reset.
