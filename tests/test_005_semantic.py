@@ -131,6 +131,28 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(s.check(),'NO_FRESH_NATIVE_SUCCESS')
         s.observe(event());self.assertEqual(s.check(),'NO_FRESH_NATIVE_SUCCESS','fault latches until a new runtime')
 
+    def test_stale_after_an_auth_failure_is_an_auth_failure(self):
+        # Paused trading: one 401, then no native answer for the freshness window.
+        tick=[0.];s=SemanticHealth(clock=lambda:tick[0])
+        s.observe(event());tick[0]=60
+        s.observe(event(success=False,status=401,error='service_failed'))
+        self.assertIsNone(s.check(),'one 401 alone is not yet a stop')
+        tick[0]=90.001
+        self.assertEqual(s.check(),'PERSISTENT_AUTH_FAILURE')
+
+    def test_stale_without_an_auth_failure_stays_no_fresh_success(self):
+        tick=[0.];s=SemanticHealth(clock=lambda:tick[0])
+        s.observe(event());tick[0]=30
+        s.observe(event('balance',success=False,status=500,error='service_failed'))
+        tick[0]=90.001
+        self.assertEqual(s.check(),'NO_FRESH_NATIVE_SUCCESS')
+
+    def test_success_after_a_401_clears_it_before_the_freshness_stop(self):
+        tick=[0.];s=SemanticHealth(clock=lambda:tick[0])
+        s.observe(event(success=False,status=401,error='service_failed'));tick[0]=10
+        s.observe(event());tick[0]=100.001
+        self.assertEqual(s.check(),'NO_FRESH_NATIVE_SUCCESS')
+
     def test_no_native_success_startup_has_finite_grace(self):
         tick=[0.];s=SemanticHealth(clock=lambda:tick[0]);tick[0]=91
         self.assertEqual(s.check(),'NO_FRESH_NATIVE_SUCCESS')

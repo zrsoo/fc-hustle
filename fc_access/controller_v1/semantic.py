@@ -215,7 +215,11 @@ class SemanticHealth:
             self.reason = 'PERSISTENT_BID_DENIAL'; return self.reason
         age = self.clock() - (self.last_native_success if self.last_native_success is not None else self.started)
         if not math.isfinite(age) or not 0 <= age <= self.limits.native_freshness:
-            self.reason = 'NO_FRESH_NATIVE_SUCCESS'
+            # The latest native answer was an auth failure (401): the session expired and only
+            # a slow request pace (paused trading) kept the second 401 from arriving first.
+            # Name it as the auth failure so the auth measure (normal re-login) applies
+            # (live 2026-12-03 18:52: one 401 while paused, then a freshness stop, no relogin).
+            self.reason = 'PERSISTENT_AUTH_FAILURE' if self.auth_failures > 0 else 'NO_FRESH_NATIVE_SUCCESS'
         return self.reason
 
     def recoverable(self):
