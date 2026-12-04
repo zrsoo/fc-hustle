@@ -161,7 +161,9 @@ def validate(store, c):
         inv=store.db.execute("SELECT id FROM c4_commands WHERE state='DONE' AND json_extract(body,'$.operation')='transfer_list' ORDER BY rowid DESC LIMIT 1").fetchone()
         pile=shared_read(store,inv[0],'transfer_list') if inv else None
         if not pile or not pile['coverage']['complete'] or len(pile['result']['auctions'])>=50 or any(r['item']['item_id']==p['item_id'] for r in pile['result']['auctions']):raise ValueError('move_capacity_required')
-    listing_rules(store,p,t['definition_id'])
+    # A listing may start at the card's low (config.list_start 'low'); never above it
+    # unless it is the one-tick start below the buy-now.
+    listing_rules(store,p,t['definition_id'],start_limit=member['resale_price'] if getattr(store,'list_start','tick')=='low' else None)
     return before
 
 
@@ -188,7 +190,7 @@ def validate_relist(store,c):
     return before
 
 
-def listing_rules(store,p,definition_id):
+def listing_rules(store,p,definition_id,start_limit=None):
     caps=shared_read(store,p['caps_read_id'],'caps')['result']['caps']
     if caps['definition_id']!=definition_id or not caps['minimum']<=p['starting_bid']<p['buy_now_price']<=caps['maximum'] or p['duration']!=3600:raise ValueError('native_caps_required')
     probes={}
@@ -197,7 +199,14 @@ def listing_rules(store,p,definition_id):
         except ValueError:continue
         probes.update(((r['direction'],r['value']),r['price']) for r in v['result']['probes'])
     start,price=p['starting_bid'],p['buy_now_price']
-    if probes.get(('below',price))!=start or probes.get(('above',start))!=price or probes.get(('above',probes.get(('below',start))))!=start:
+    one_tick=(probes.get(('below',price))==start and probes.get(('above',start))==price and
+              probes.get(('above',probes.get(('below',start))))==start)
+    # Start at the low: both prices native ticks (reciprocal page answers), start below
+    # the buy-now and at most the low.
+    at_low=(start_limit is not None and start<price and start<=start_limit and
+            probes.get(('above',probes.get(('below',price))))==price and
+            probes.get(('above',probes.get(('below',start))))==start)
+    if not (one_tick or at_low):
         raise ValueError('native_tick_required')
 
 
@@ -497,8 +506,16 @@ class Work:
         pair=rules.validate_listing(price)
         if pair.status!='LISTABLE':
             self.c.journal.metric(m['batch_id'],'WIN_LISTING_PENDING',target=t,reason=pair.reason);return False
+        start=pair.starting_bid
+        if self.c.config.list_start=='low':
+            # The greatest legal tick <= the card's low, checked against the page (its
+            # answers are what dispatch-time authority verifies); else the one-tick start.
+            try:
+                low=rules.floor(m['resale_price'])
+                if low and low<price and low>=rules.minimum and rules.legal(low) and rules.legal(price):start=low
+            except (ValueError,TimeoutError):pass
         params=dict(**t,paid=proof['paid'],owned_read_id=owned['command_id'],win_read_id=win['command_id'],
-            caps_read_id=rules.caps_read_id,starting_bid=pair.starting_bid,buy_now_price=price,duration=3600)
+            caps_read_id=rules.caps_read_id,starting_bid=start,buy_now_price=price,duration=3600)
         cid=self.dispatch(op,params)
         return op=='list' and self.state(cid)=='CONFIRMED'
 

@@ -18,6 +18,9 @@ class ControllerConfig:
     # Won items are listed at the greatest legal tick <= resale + list_markup
     # (bounded by the card's native price limits). 0 lists at the resale price.
     list_markup: int = 0
+    # Starting bid of a won item's listing: 'tick' = one native tick below the buy-now,
+    # 'low' = the greatest legal tick <= the card's low (resale price) (user 2026-12-04).
+    list_start: str = 'tick'
     # Discovery bands (max_bid, min_buy), rotated one per acquisition batch.
     bands: tuple = ((1000, 11000),)
     # Skip new bids on auctions with more seconds left than this (0 = no limit).
@@ -183,6 +186,8 @@ class ControllerConfig:
         if type(self.lean) is not bool:
             raise ValueError('invalid_controller_config')
         if type(self.overlap) is not bool or self.overlap and not (self.step_up and self.interleave):
+            raise ValueError('invalid_controller_config')
+        if self.list_start not in ('tick', 'low'):
             raise ValueError('invalid_controller_config')
         for name in ('bid_budget', 'bid_hourly'):
             if type(getattr(self, name)) is not int or not 0 <= getattr(self, name) <= 100000:

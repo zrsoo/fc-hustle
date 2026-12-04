@@ -189,6 +189,7 @@ def launch(a, p=None):
     if a.lean: service += ['--lean']
     if a.entry_share != 0.35: service += ['--entry-share', str(a.entry_share)]
     if a.bid_budget: service += ['--bid-budget', str(a.bid_budget)]
+    if a.list_start != 'tick': service += ['--list-start', a.list_start]
     if a.bid_hourly: service += ['--bid-hourly', str(a.bid_hourly)]
     if a.band_fallback: service += ['--band-fallback']
     if a.recipe: service += ['--recipe', a.recipe]
@@ -208,7 +209,7 @@ def launch(a, p=None):
                   auth_measure=a.auth_measure, margin=a.margin, list_markup=a.list_markup, bands=a.bands,
                   max_auction_seconds=a.max_auction_seconds, search_budget=a.search_budget,
                   low_credit_hold=a.low_credit_hold, coin_reservation=a.coin_reservation,
-                  interleave=a.interleave, watch_reserve=a.watch_reserve, bid_at_cap=a.bid_at_cap, step_up=a.step_up, holdout=a.holdout, overlap=a.overlap, bid_styles=a.bid_styles, lean=a.lean, entry_share=a.entry_share, bid_budget=a.bid_budget, bid_hourly=a.bid_hourly, band_fallback=a.band_fallback, walk_low=a.walk_low, modes=a.modes, recipe=a.recipe,
+                  interleave=a.interleave, watch_reserve=a.watch_reserve, bid_at_cap=a.bid_at_cap, step_up=a.step_up, holdout=a.holdout, overlap=a.overlap, bid_styles=a.bid_styles, lean=a.lean, entry_share=a.entry_share, bid_budget=a.bid_budget, bid_hourly=a.bid_hourly, list_start=a.list_start, band_fallback=a.band_fallback, walk_low=a.walk_low, modes=a.modes, recipe=a.recipe,
                   rank_bands=a.rank_bands, stored_price_rules=a.stored_price_rules,
                   min_seconds_left=a.min_seconds_left, relist_interval=a.relist_interval,
                   quote_max_age=a.quote_max_age, market_budget=a.market_budget,
@@ -444,7 +445,7 @@ def summarize(p, events=15):
     samples = lines(p['monitor']/f'samples-{generation}.jsonl')
     incidents = [i for i in lines(p['incidents']) if i['generation'] == generation]
     first = lines(p['launches'])[0]['at']
-    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'overlap', 'bid_styles', 'lean', 'entry_share', 'bid_budget', 'bid_hourly', 'band_fallback', 'walk_low', 'modes', 'recipe', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
+    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'overlap', 'bid_styles', 'lean', 'entry_share', 'bid_budget', 'bid_hourly', 'list_start', 'band_fallback', 'walk_low', 'modes', 'recipe', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
                trading=dict(this_run=trading(p['base'], launch_row['at']), since_first_launch=trading(p['base'], first),
                             all_time=trading(p['base'], None)),
                watcher_alive=bool(watcher_alive(p)), samples=len(samples),
@@ -552,6 +553,7 @@ def parser():
     l.add_argument('--coin-reservation', action='store_true', help='admit auctions only if spendable coins cover their cap')
     l.add_argument('--interleave', action='store_true', help='acquire and maintain in quiet windows while managing')
     l.add_argument('--watch-reserve', type=int, default=1, help='clear lost watch-list entries while fewer slots are free')
+    l.add_argument('--list-start', choices=('tick', 'low'), default='tick', help='listing start: one tick below buy-now, or the card low')
     l.add_argument('--bid-budget', type=int, default=0, help='at most this many bid requests in any 24 h (0 = no limit)')
     l.add_argument('--bid-hourly', type=int, default=0, help='at most this many bid requests in any hour (0 = no limit)')
     l.add_argument('--band-fallback', action='store_true', help='bands in priority order: the next only after a round with nothing to bid on')

@@ -161,6 +161,7 @@ class Controller:
         adapter.executor.guard=store.dispatch_guard
         # Dispatch-time listing authority (work.validate) reads the same markup.
         store.list_markup=self.config.list_markup
+        store.list_start=self.config.list_start
         from .work import Work
         self.work=Work(self)
         self.last_cycle=None

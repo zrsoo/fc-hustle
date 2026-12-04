@@ -83,4 +83,43 @@ class MarkupTests(unittest.TestCase):
         self.assertEqual(effects(h),[('move',1)])
 
 
+class ListStartTests(unittest.TestCase):
+    """User 2026-12-04: buy-now stays at resale + markup, the auction may start at the low."""
+    def make(self,start):
+        h=harness(self.enterContext(tempfile.TemporaryDirectory()));self.addCleanup(h.ea.world.close);self.addCleanup(h.close)
+        return configured(h,list_markup=500,list_start=start)
+
+    def listing(self,start):
+        h=self.make(start);won(h);resale=h.controller.journal.members()[0]['resale_price']
+        for _ in range(2):h.controller.step()
+        self.assertEqual(effects(h),[('list',1),('move',1)])
+        return h,resale,h.calls('list')[0]['command']['params']
+
+    def test_low_start_lists_from_the_low_with_the_same_buy_now(self):
+        _,resale,low=self.listing('low');_,_,tick=self.listing('tick')
+        self.assertEqual(low['buy_now_price'],tick['buy_now_price'])
+        self.assertGreater(low['buy_now_price'],resale);self.assertLessEqual(low['buy_now_price'],resale+500)
+        self.assertLessEqual(low['starting_bid'],resale)
+        self.assertGreater(low['starting_bid'],resale-250,'the greatest legal tick at or below the low')
+        self.assertGreater(tick['starting_bid'],resale,'the default stays one tick below the buy-now')
+
+    def test_dispatch_authority_bounds_the_start(self):
+        h=self.make('low');won(h);h.controller.step();resale=h.controller.journal.members()[0]['resale_price']
+        captured=[];real=h.controller.work.dispatch
+        def capture(op,p):
+            if op=='move':return real(op,p)
+            captured.append((op,p))
+        with patch.object(h.controller.work,'dispatch',side_effect=capture):h.controller.step()
+        op,p=captured[0];self.assertEqual(op,'list');self.assertLessEqual(p['starting_bid'],resale)
+        bad=dict(p,starting_bid=p['buy_now_price']-200)   # above the low, not the one-tick start
+        with self.assertRaises((ValueError,sqlite3.IntegrityError)):real(op,bad)
+        h.store.list_start='tick'   # a start at the low is refused when the setting is off
+        with self.assertRaises((ValueError,sqlite3.IntegrityError)):real(op,p)
+
+    def test_config(self):
+        self.assertEqual(ControllerConfig().list_start,'tick')
+        for bad in ('high','',None,1):
+            with self.assertRaises(ValueError):ControllerConfig(list_start=bad)
+
+
 if __name__=='__main__':unittest.main(verbosity=2)

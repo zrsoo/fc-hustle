@@ -358,6 +358,7 @@ def main(argv=None):
     parser.add_argument('--coin-reservation',action='store_true',help='admit auctions only if spendable coins cover their cap')
     parser.add_argument('--interleave',action='store_true',help='acquire and maintain in quiet windows while managing')
     parser.add_argument('--watch-reserve',type=int,default=1,help='clear lost watch-list entries while fewer slots are free')
+    parser.add_argument('--list-start',choices=('tick','low'),default='tick',help='listing start: one tick below buy-now, or the card low')
     parser.add_argument('--bid-budget',type=int,default=0,help='at most this many bid requests in any 24 h (0 = no limit)')
     parser.add_argument('--bid-hourly',type=int,default=0,help='at most this many bid requests in any hour (0 = no limit)')
     parser.add_argument('--band-fallback',action='store_true',help='bands in priority order: the next only after a round with nothing to bid on')
