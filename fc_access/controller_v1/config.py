@@ -98,6 +98,13 @@ class ControllerConfig:
     # Step-up test: enter only while the next bid is at most this share of the card's low
     # (controller.STEP_UP_ENTRY by default). 1.0 leaves only the cap (user 2026-12-02).
     entry_share: float = 0.35
+    # Bid budget (user 2026-12-04): at most bid_budget bid requests in any 24 h and at most
+    # bid_hourly in any hour, every outcome counted (EA counts denials too); 0 = no limit.
+    bid_budget: int = 0
+    bid_hourly: int = 0
+    # Bands in priority order: each round searches the first band, and the next one only
+    # after a round on the previous band found nothing to bid on (user 2026-12-04).
+    band_fallback: bool = False
     # Price cards from a walk when a quote's second page is full (controller._walk_low).
     walk_low: bool = False
     # Runtime mode switch (monitor.py, step-up test only): two opening bids denied in a row,
@@ -176,6 +183,11 @@ class ControllerConfig:
         if type(self.lean) is not bool:
             raise ValueError('invalid_controller_config')
         if type(self.overlap) is not bool or self.overlap and not (self.step_up and self.interleave):
+            raise ValueError('invalid_controller_config')
+        for name in ('bid_budget', 'bid_hourly'):
+            if type(getattr(self, name)) is not int or not 0 <= getattr(self, name) <= 100000:
+                raise ValueError('invalid_controller_config')
+        if type(self.band_fallback) is not bool or self.band_fallback and self.rank_bands:
             raise ValueError('invalid_controller_config')
         if type(self.walk_low) is not bool:
             raise ValueError('invalid_controller_config')

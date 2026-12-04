@@ -173,6 +173,10 @@ class Controller:
         self.search_hold_until=0.
         self.denial_hold_until=0.
         self.band_index=0
+        # Band fallback (config.band_fallback): index of the band the next round searches.
+        self.fallback_level=0
+        # Bid budget (config.bid_budget/bid_hourly): wall times of bid requests sent, last 24 h.
+        self.bid_times=None
         # Credit gate: armed by an EA 470 NOT_ENOUGH_CREDIT. Bids above the last
         # balance read (refreshed at most every 30 s) are held instead of sent.
         self.credit_gate=False
@@ -301,8 +305,10 @@ class Controller:
                     j.update_batch(bid,state='COINS_RESERVED',reason='NO_BAND_FITS');return
                 self.coins_short=False
             else:
-                band=self.config.bands[self.band_index%len(self.config.bands)]
-                self.band_index+=1
+                if self.config.band_fallback:band=self.config.bands[self.fallback_level%len(self.config.bands)]
+                else:
+                    band=self.config.bands[self.band_index%len(self.config.bands)]
+                    self.band_index+=1
             page=0
             while True:
                 page+=1
@@ -514,6 +520,10 @@ class Controller:
             price={k:v-price_before.get(k,0) for k,v in self.market.stats.items()}
             if quick and not attempted:self.quick_hold=self.clock()+QUICK_IDLE
             if self.config.lean and not n_eligible:self.round_hold=self.clock()+LEAN_EMPTY_WAIT
+            if self.config.band_fallback and band and n_selected is not None:
+                # Something to bid on: back to the first band; nothing: the next band.
+                bands=[tuple(b) for b in self.config.bands]
+                self.fallback_level=0 if n_selected else (bands.index(tuple(band))+1)%len(bands)
             j.metric(bid,'ACQUISITION',elapsed=end-start,price_calls=price['helper_calls']+price['caps_calls'],
                      tick_hits=price['tick_hits'],caps_hits=price['caps_hits'],burst_elapsed=(handoff or end)-burst if burst is not None else 0,
                      handoff_elapsed=end-handoff if handoff is not None else 0,expiry_misses=expiry_misses,
@@ -629,6 +639,8 @@ class Controller:
         j=self.journal;self.credit_held_now=None
         if self.clock()<self.bid_hold_until:
             j.metric(bid,'BID_HELD',target=candidate['target'],reason='BID_THROTTLED',bid_kind=kind);return None
+        if self._budget_wait()>0:
+            j.metric(bid,'BID_HELD',target=candidate['target'],reason='BID_BUDGET',bid_kind=kind);return None
         try:
             rules=self.market.latest.get(CardKey(candidate['target']['definition_id']))
             rules=self.market.loaded[rules] if rules else self.market.load(key=CardKey(candidate['target']['definition_id']))
@@ -664,6 +676,7 @@ class Controller:
         except Exception:result=dict(command_id=cid,outcome='UNKNOWN',reason='DELIVERY_UNCONFIRMED',receipt=None,independently_confirmed=False)
         finally:returned=self.now().isoformat()
         j.outcome(cid,result)
+        self._count_bid()
         if result['outcome']=='REJECTED' and result.get('reason')=='not_enough_credit':
             self.credit_gate=True;self.credit_view=None
         elif result['outcome']=='REJECTED' and self.market is not self.prices:
@@ -934,7 +947,8 @@ class Controller:
         n=len(self.config.bands)
         if spendable is None or spendable<=0:return None
         explore=not self.config.rank_bands or self.rounds%self.config.explore_every==0
-        if explore:order=[self.config.bands[(self.band_index+k)%n] for k in range(n)]
+        if self.config.band_fallback:order=[self.config.bands[(self.fallback_level+k)%n] for k in range(n)];explore=False
+        elif explore:order=[self.config.bands[(self.band_index+k)%n] for k in range(n)]
         else:order=self._band_order(peek=peek)
         # No auction can be funded below EA's smallest practical bid: never search
         # with less (a never-searched band is otherwise searched once to learn it).
@@ -1109,6 +1123,7 @@ class Controller:
         if now<self.bid_hold_until:return 'BID_THROTTLED'
         if now<self.denial_hold_until:return 'DENIAL_BURST'
         if self.config.search_budget and self.searches_last_hour()>=self.config.search_budget:return 'SEARCH_BUDGET'
+        if self._budget_wait()>0:return 'BID_BUDGET'
         if self.config.low_credit_hold and self.credit_view is not None and self.credit_view[0]<=self.config.entry_threshold:
             credits=self._credits()
             if credits is None or credits<=self.config.entry_threshold:return 'LOW_CREDITS'
@@ -1126,6 +1141,37 @@ class Controller:
         if self.quick or soonest is None or soonest>self.config.interleave_window:return False
         self.journal.checkpoint(phase='MANAGING');return True
 
+    def _bid_history(self):
+        """Wall times of the bid requests of the last 24 h, from the BID records (survive restarts)."""
+        if self.bid_times is None:
+            now=self.now().timestamp();times=[]
+            try:
+                rows=self.store.db.execute("SELECT body FROM c4_metrics WHERE kind='BID' ORDER BY seq DESC LIMIT 5000").fetchall()
+            except Exception:rows=[]
+            for (body,) in rows:
+                at=json.loads(body).get('at')
+                if at:
+                    t=stamp(at).timestamp()
+                    if 0<=now-t<86400:times.append(t)
+            self.bid_times=sorted(times)
+        return self.bid_times
+
+    def _count_bid(self):
+        if self.config.bid_budget or self.config.bid_hourly:self._bid_history().append(self.now().timestamp())
+
+    def _budget_wait(self):
+        """Seconds until the next bid request fits the bid budget (0: it fits now)."""
+        if not (self.config.bid_budget or self.config.bid_hourly):return 0.
+        times=self._bid_history();now=self.now().timestamp()
+        while times and now-times[0]>=86400:times.pop(0)
+        wait=0.
+        if self.config.bid_budget and len(times)>=self.config.bid_budget:
+            wait=times[len(times)-self.config.bid_budget]+86400-now
+        hour=[t for t in times if now-t<3600]
+        if self.config.bid_hourly and len(hour)>=self.config.bid_hourly:
+            wait=max(wait,hour[len(hour)-self.config.bid_hourly]+3600-now)
+        return max(0.,wait)
+
     def searches_last_hour(self):
         now=self.adapter.executor.clock()
         return sum(1 for m in self.adapter.executor.metrics if m['operation']=='search' and now-m['started']<=3600)
@@ -1142,6 +1188,8 @@ class Controller:
         if now<self.bid_hold_until:reasons.append(('BID_THROTTLED',self.bid_hold_until-now))
         if now<self.denial_hold_until:reasons.append(('DENIAL_BURST',self.denial_hold_until-now))
         if self.config.search_budget and self.searches_last_hour()>=self.config.search_budget:reasons.append(('SEARCH_BUDGET',60.))
+        wait=self._budget_wait()
+        if wait>0:reasons.append(('BID_BUDGET',min(wait,300.)))
         if (not reasons and self.config.low_credit_hold and self.credit_view is not None and
                 self.credit_view[0]<=self.config.entry_threshold):
             credits=self._credits()

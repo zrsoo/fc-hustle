@@ -1705,4 +1705,101 @@ class Lean(Base):
         with self.assertRaises(ValueError): ControllerConfig(lean=1)
 
 
+class BidBudget(Base):
+    """Bid budget (user 2026-12-04): at most bid_budget requests in any 24 h, at most
+    bid_hourly in any hour, every outcome counted, surviving a restart."""
+    def test_the_hourly_limit_holds_bids_until_the_hour_has_passed(self):
+        h = self.make(5, bid_hourly=2); c = h.controller
+        c._acquire()
+        self.assertEqual(len(h.calls('bid')), 2)
+        self.assertEqual(h.metrics('BID_HELD')[-1]['reason'], 'BID_BUDGET')
+        self.assertEqual(c._acquisition_blocked(), 'BID_BUDGET')
+        wait = c._budget_wait(); self.assertTrue(3500 < wait <= 3600, wait)
+        h.clock.value += wait-1; self.assertEqual(c._acquisition_blocked(), 'BID_BUDGET')
+        h.clock.value += 2; self.assertIsNone(c._acquisition_blocked())
+
+    def test_the_24_hour_limit_outlasts_the_hour(self):
+        h = self.make(5, bid_budget=3); c = h.controller
+        c._acquire()
+        self.assertEqual(len(h.calls('bid')), 3)
+        h.clock.value += 3601; self.assertEqual(c._acquisition_blocked(), 'BID_BUDGET')
+        h.clock.value += 86400; self.assertIsNone(c._acquisition_blocked())
+
+    def test_denied_bids_count(self):
+        h = self.make(5, bid_hourly=2, denial_pause=0); c = h.controller
+        h.ea.bid_modes = {r['trade_id']: 'denied' for r in h.ea.rows}
+        c._acquire()
+        self.assertLessEqual(len(h.calls('bid')), 2)
+        self.assertEqual(len(c._bid_history()), len(h.calls('bid')))
+        c.denial_hold_until = 0.
+        if len(h.calls('bid')) == 2: self.assertEqual(c._acquisition_blocked(), 'BID_BUDGET')
+
+    def test_a_restart_keeps_the_count(self):
+        h = self.make(5, bid_hourly=2)
+        h.controller._acquire(); self.assertEqual(len(h.calls('bid')), 2)
+        fresh = Controller(h.store, h.adapter, h.cache, config=h.config, ids=h.ids, clock=h.clock.clock, sleep=h.clock.sleep)
+        self.assertEqual(len(fresh._bid_history()), 2)
+        self.assertEqual(fresh._acquisition_blocked(), 'BID_BUDGET')
+
+    def test_no_limit_by_default_and_invalid_values_refused(self):
+        h = self.make(5); h.controller._acquire()
+        self.assertEqual(len(h.calls('bid')), 5)
+        self.assertEqual(h.controller._budget_wait(), 0.)
+        for bad in (dict(bid_budget=-1), dict(bid_hourly=1.5), dict(bid_budget=True), dict(bid_hourly=100001)):
+            with self.assertRaises(ValueError, msg=bad): ControllerConfig(**bad)
+
+
+class BandFallback(Base):
+    """Bands in priority order (user 2026-12-04): the next band only after a round on the
+    previous one found nothing to bid on; back to the first after a round that did."""
+    BANDS = ((2600, 11000), (3000, 20000), (5000, 30000))
+
+    def round(self, h):
+        h.controller._acquire(); self.reset_phase(h)
+        return tuple(h.metrics('ACQUISITION')[-1]['band']), h.metrics('ACQUISITION')[-1]['selected']
+
+    def test_first_band_while_it_has_something_to_bid_on(self):
+        h = self.make(3, bands=self.BANDS, band_fallback=True)
+        band, selected = self.round(h)
+        self.assertEqual(band, self.BANDS[0]); self.assertTrue(selected)
+        add_rows(h, 700, 2)
+        self.assertEqual(self.round(h)[0], self.BANDS[0])
+
+    def test_falls_back_in_order_and_returns_to_the_first(self):
+        h = self.make(3, bands=self.BANDS, band_fallback=True)
+        self.round(h)                                  # bids on all three
+        seen = [self.round(h) for _ in range(3)]       # nothing new to bid on
+        self.assertEqual([b for b, s in seen], [self.BANDS[0], self.BANDS[1], self.BANDS[2]])
+        self.assertTrue(all(not s for b, s in seen))
+        self.assertEqual(self.round(h)[0], self.BANDS[0], 'after the last band: the first again')
+        h2 = self.make(3, bands=self.BANDS, band_fallback=True)
+        self.round(h2); self.round(h2)                 # first band found nothing: next round band 2
+        add_rows(h2, 700, 2)
+        band, selected = self.round(h2)
+        self.assertEqual(band, self.BANDS[1]); self.assertTrue(selected)
+        self.assertEqual(self.round(h2)[0], self.BANDS[0], 'something to bid on: back to the first band')
+
+    def test_works_with_coin_reservation(self):
+        h = self.make(3, bands=self.BANDS, band_fallback=True, coin_reservation=True)
+        h.ea.credits = 10**6
+        self.round(h)
+        self.assertEqual([self.round(h)[0] for _ in range(2)], [self.BANDS[0], self.BANDS[1]])
+
+    def test_off_by_default_and_not_with_ranked_bands(self):
+        self.assertFalse(ControllerConfig().band_fallback)
+        with self.assertRaises(ValueError): ControllerConfig(band_fallback=True, rank_bands=True)
+        with self.assertRaises(ValueError): ControllerConfig(band_fallback=1)
+
+
+class OldCapByStepUp(Base):
+    """User 2026-12-04: the old cap (low - 5% - margin, one bid at it) on the step-up path,
+    with a step-up share of 1.0 and cap bids."""
+    def test_share_one_with_cap_bids_bids_the_same_as_bid_at_cap(self):
+        old = self.make(3, bid_at_cap=True); old.controller._acquire()
+        new = self.make(3, step_up=(1.0,), bid_styles=('cap',), entry_share=1.0); new.controller._acquire()
+        caps = lambda h: sorted((c['command']['params']['amount'], c['command']['params']['cap']) for c in h.calls('bid'))
+        self.assertEqual(len(caps(new)), 3)
+        self.assertEqual(caps(new), caps(old))
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)
