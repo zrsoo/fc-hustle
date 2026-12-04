@@ -11,7 +11,8 @@ function Confirm-FCEdgeForeground {
  param([long]$WindowHandle,[hashtable]$Native=$null,[scriptblock]$Pause={Start-Sleep -Milliseconds 100})
  if($WindowHandle -le 0){throw 'verified_window_handle_required'}
  if(!$Native){
-  if(!('FCForegroundNative' -as [type])){Add-Type @'
+  . (Join-Path $PSScriptRoot 'native_type.ps1')
+  Import-FCNativeType -Name 'FCForegroundNative' -Source @'
 using System;using System.Runtime.InteropServices;
 public class FCForegroundNative {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -24,7 +25,7 @@ public class FCForegroundNative {
  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a,uint b,bool attach);
 }
 
-'@}
+'@
   $Native=@{
    Get={ [FCForegroundNative]::GetForegroundWindow().ToInt64() }
    Restore={param($handle) [FCForegroundNative]::ShowWindow([IntPtr]$handle,9)}

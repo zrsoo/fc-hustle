@@ -9,14 +9,15 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
-if(!('FCRecoveryInput' -as [type])){Add-Type @'
+. (Join-Path $PSScriptRoot '..\production_v1\native_type.ps1')
+Import-FCNativeType -Name 'FCRecoveryInput' -Source @'
 using System;using System.Runtime.InteropServices;
 public class FCRecoveryInput {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);
 }
-'@}
+'@
 . (Join-Path $PSScriptRoot '..\production_v1\desktop_window.ps1')
 $scope=[System.Windows.Automation.TreeScope]::Descendants
 $all=[System.Windows.Automation.Condition]::TrueCondition
