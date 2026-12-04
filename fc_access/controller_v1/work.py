@@ -103,6 +103,19 @@ def refused(v):
         return False
 
 
+def refused_locally(v):
+    """The page refused a write before any EA request: its preconditions failed, it
+    sent nothing (no network entry, no request) and spent no EA round trip. EA did not
+    carry it out. Anything with a request, a status or a round trip stays unknown."""
+    try:
+        r = v['result']
+        return (r['success'] is False and r.get('error') == 'invalid_preconditions' and r.get('status') is None and
+                r.get('network') == [] and v['freshness'].get('request_count') == 0 and
+                (v.get('timing') or {}).get('ea_rtt_ms') == 0)
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
 def action(c, before):
     op,p=c['operation'],c['params']
     if op=='clear_lost':return encode([c['context']['account'],op,sorted((t['trade_id'],t['item_id'],t['definition_id']) for t in p['targets'])])
@@ -291,6 +304,16 @@ class Work:
         if evidence is None:return False
         return self._archive(cid,evidence,'WRITE_REFUSED',status=401)
 
+    def release_local(self,cid,response=None):
+        """A write the page refused before any EA request (live 2026-12-04: three moves of
+        won cards with a start below one tick) had no effect: archived like a refused write
+        so a later pass may attempt the action again."""
+        stored=self.s.db.execute('SELECT result FROM c4_commands WHERE id=?',(cid,)).fetchone()
+        stored=json.loads(stored[0]) if stored and stored[0] else None
+        evidence=stored if refused_locally(stored) else response if refused_locally(response) else None
+        if evidence is None:return False
+        return self._archive(cid,evidence,'WRITE_REFUSED_LOCALLY',reason='PAGE_PRECONDITIONS')
+
     def release_unsent(self,cid):
         """A maintenance intent the store withdrew at admission (its dispatch-time
         recheck failed) was never claimed: no possibly-sent marker, no dispatch
@@ -372,7 +395,7 @@ class Work:
         return listed
 
     def released(self,cid,response=None):
-        return self.release_refused(cid,response) or self.release_unsent(cid)
+        return self.release_refused(cid,response) or self.release_local(cid,response) or self.release_unsent(cid)
 
     def _archive(self,cid,evidence,kind,**fields):
         s=self.s

@@ -57,11 +57,15 @@ if(require.main===module)(async()=>{
   const retry=await f.h.execute(f.h.command('list',{...c.params,owned_read_id:after.c.id}));
   assert.equal(retry.result.success,false);assert.deepEqual(f.writes,['move','list']);
 
-  for(const mode of ['paid','physical','caps','stale','owner','persona','tick','minimum','duration','wrong-read','not-won']){
+  // A start lower than one tick below the buy-now (the card's low) is a legal listing too.
+  const low=await fixture(),lowMove=await low.h.execute(low.h.command('move',{...low.params,starting_bid:11500}));
+  assert.equal(lowMove.result.success,true,JSON.stringify(lowMove));assert.deepEqual(low.writes,['move']);
+  for(const mode of ['paid','physical','caps','stale','owner','persona','off-tick','at-buy-now','minimum','duration','wrong-read','not-won']){
     const x=await fixture(mode),p={...x.params};
     if(mode==='stale')x.h.advance(31000);
     if(mode==='persona')x.h.switchPersona({platform:'PC',isPC:true});
-    if(mode==='tick')p.starting_bid=11500;
+    if(mode==='off-tick')p.starting_bid=11600;
+    if(mode==='at-buy-now')p.starting_bid=12000;
     if(mode==='minimum')p.starting_bid=100;
     if(mode==='duration')p.duration=7200;
     if(mode==='wrong-read')p.owned_read_id=x.caps.c.id;

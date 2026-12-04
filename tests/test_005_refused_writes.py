@@ -12,7 +12,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 from controller_work_fixture import harness, effects
 from native_price_fixture import auction
-from fc_access.controller_v1.work import Work, refused
+from fc_access.controller_v1.work import Work, refused, refused_locally
+from controller_work_fixture import won
 from fc_access.production_v1.contracts import ROUTES
 
 
@@ -166,6 +167,60 @@ class RefusedWrites(unittest.TestCase):
         h.controller.work.recover_bulk()
         self.assertEqual(self.work(h), [('clear_sold', 'UNKNOWN')], 'the refused one is released, the unknown one stays')
         self.assertEqual([op for op, _ in self.work(h, 'c4_work_rejected')], ['clear_sold'])
+
+
+def local(c, at, *, requests=0, network=(), rtt=0, error='invalid_preconditions'):
+    """The page's answer to a write it refused before calling EA (live 2026-12-04 19:32)."""
+    return dict(command_id=c['id'], context=c['context'], fences=c['fences'], operation=c['operation'], schema=2,
+                coverage=dict(complete=False, has_more=None),
+                freshness=dict(network_at=None, observed_at=at, read_id=c['id'], request_count=requests, source='native'),
+                result=dict(auctions=None, cache_invalidated=False, caps=None, credits=None, error=error, items=None,
+                            network=list(network), status=None, success=False),
+                timing=dict(ea_rtt_ms=rtt, native_helper_ms=0, native_service_ms=0.2))
+
+
+class LocalRefusal(unittest.TestCase):
+    """A write the page refused before any EA request had no effect and is released."""
+    def test_classification(self):
+        c = dict(id='a'*32, context={}, fences={}, operation='move')
+        self.assertTrue(refused_locally(local(c, None)))
+        for v in (local(c, None, requests=1), local(c, None, network=[dict(status=200)]), local(c, None, rtt=5),
+                  local(c, None, error='ambiguous_network'), None, {}, dict(result=dict(success=False))):
+            self.assertFalse(refused_locally(v), v)
+
+    def make(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        h = harness(tmp.name); self.addCleanup(h.ea.world.close); self.addCleanup(h.close)
+        return h
+
+    def refuse_moves(self, h, times=1, **answer):
+        original = h.ea.shared; left = [times]
+        def shared(c, at):
+            if c['operation'] == 'move' and left[0] > 0:
+                left[0] -= 1; return local(c, at, **answer)
+            return original(c, at)
+        h.ea.shared = shared
+
+    def moves(self, h, table='c4_work'):
+        return [s for b, s in h.store.db.execute(f'SELECT body,state FROM {table} ORDER BY rowid') if json.loads(b)['operation'] == 'move']
+
+    def test_a_won_card_refused_by_the_page_is_moved_on_a_later_pass(self):
+        h = self.make(); won(h)
+        self.refuse_moves(h)
+        for _ in range(8):
+            h.controller.step()
+            if ('list', 1) in effects(h): break
+        self.assertEqual(self.moves(h, 'c4_work_rejected'), ['UNKNOWN'], 'the refused move is archived')
+        self.assertEqual(h.metrics('WRITE_REFUSED_LOCALLY')[-1]['operation'], 'move')
+        self.assertIn(('move', 1), effects(h), 'and the card is moved by a fresh move')
+        self.assertIn(('list', 1), effects(h))
+
+    def test_a_refusal_with_a_request_stays_unknown(self):
+        h = self.make(); won(h)
+        self.refuse_moves(h, times=10, requests=1, network=[dict(method='PUT', path='/ut/game/fc27/item', status=500)], rtt=80)
+        for _ in range(4): h.controller.step()
+        self.assertEqual(self.moves(h, 'c4_work_rejected'), [])
+        self.assertEqual(self.moves(h), ['UNKNOWN'], 'never repeated')
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)

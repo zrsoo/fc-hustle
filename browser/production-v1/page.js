@@ -610,7 +610,10 @@
           caps.caps?.definition_id!==p.definition_id || e.item.definition_id!==p.definition_id || e.item.untradeable!==false ||
           e.item.last_sale_price!==p.paid || sent.has(c.id) || sent.has(once) ||
           p.starting_bid<caps.caps.minimum || p.buy_now_price>caps.caps.maximum ||
-          helper('below',p.buy_now_price)!==p.starting_bid || helper('above',p.starting_bid)!==p.buy_now_price ||
+          // Both prices native ticks (reciprocal helpers) and the start below the buy-now: one tick
+          // below it, or lower (a listing that starts at the card's low, user 2026-12-04; the
+          // controller's dispatch authority bounds the start at the low).
+          p.starting_bid>=p.buy_now_price || helper('above',helper('below',p.buy_now_price))!==p.buy_now_price ||
           helper('above',helper('below',p.starting_bid))!==p.starting_bid)throw Error('invalid_preconditions');
         if(op==='move'){
           const win=known.get(p.trade_id),s=reads.get(p.win_read_id);
