@@ -158,6 +158,7 @@ class Controller:
             self.journal.recover()
         finally:self.lock.release()
         self.win_handler=win_handler
+        self.win_watch_at=None  # clock of the last watched read made to renew won cards' selectors
         adapter.executor.guard=store.dispatch_guard
         # Dispatch-time listing authority (work.validate) reads the same markup.
         store.list_markup=self.config.list_markup
@@ -780,6 +781,7 @@ class Controller:
                     if self.work.win(m,proof):
                         j.settle(m['target']['trade_id'],'WON_ACCOUNTED',proof);j.invalidate_inventory()
                     continue
+                self._renew_win_selector(m)
                 owned=self._read('owned_item',**m['target'])
                 rows=owned['result']['items'];row=m['proof']['row'];paid=row['current_bid']
                 attempts=self.store.db.execute('SELECT a.body FROM c4_attempts a JOIN c4_tombstones t ON t.command_id=a.id WHERE a.batch_id=?',(m['batch_id'],))
@@ -795,8 +797,23 @@ class Controller:
                 if (self.win_handler(deepcopy(m),proof) if self.win_handler else self.work.win(m,proof)):
                     j.settle(m['target']['trade_id'],'WON_ACCOUNTED',proof)
                     j.invalidate_inventory()
-            except Exception:
-                j.metric(m['batch_id'],'WIN_PENDING',target=m['target'])
+            except Exception as e:
+                j.metric(m['batch_id'],'WIN_PENDING',target=m['target'],error=error_code(e))
+
+    def _renew_win_selector(self, m):
+        """The page reads a won card that is still on the watch list only within 30 s of
+        the card's latest status or watched observation. A retry after a slow or failed
+        attempt would be refused locally (known_identity_unavailable), and three such
+        refusals in a row stop the runtime (live 2026-12-05 21:48 Romania: two wins, a
+        ~47 s stall in the move step, then three refused owned reads). One watched read
+        renews every won card's observation; at most one every 20 s."""
+        at=m['proof'].get('at')
+        try:age=(self.store.now()-stamp(at)).total_seconds() if at else math.inf
+        except (TypeError,ValueError):age=math.inf
+        if age<=20:return
+        if self.win_watch_at is not None and 0<=self.clock()-self.win_watch_at<=20:return
+        self.win_watch_at=self.clock()
+        self._read('watched')
 
     def _retry_of(self, target):
         """None: never tried. A command id: every earlier initial bid on this auction

@@ -136,6 +136,49 @@ class Acceptance(unittest.TestCase):
             self.assertEqual([m['state'] for m in h.controller.journal.members()],['ACTIVE' if mode=='not_won' else 'PENDING_WIN'],mode)
             self.assertEqual(h.store.db.execute("SELECT count(*) FROM c4_members WHERE state='WON_ACCOUNTED'").fetchone()[0],0,mode)
 
+    def page_window(self,h):
+        """The page answers an owned read of a won watched card only within 30 s of the
+        card's latest watched or status observation (page.js owned_item); else it refuses
+        locally. Returns the list of refused owned reads."""
+        seen={'at':None};refused=[]
+        shared,controller=h.ea.shared,h.ea.controller
+        def observe(c,at):
+            if c['operation']=='watched':seen['at']=h.clock.value
+            if c['operation']=='owned_item' and (seen['at'] is None or h.clock.value-seen['at']>30):
+                refused.append(h.clock.value);raise ValueError('known_identity_unavailable')
+            return shared(c,at)
+        def status(c,at):
+            if c['operation']=='status_batch':seen['at']=h.clock.value
+            return controller(c,at)
+        h.ea.shared,h.ea.controller=observe,status
+        return refused
+
+    def test_1_a_retried_win_renews_the_cards_page_observation_first(self):
+        # Live 2026-12-05 21:47 Romania: the move step stalled ~47 s and failed; the retries'
+        # owned reads came >30 s after the card's last observation and were refused three
+        # times in a row (a PERSISTENT_READ_FAILURE stop). Now one watched read comes first.
+        h=self.make();won(h);refused=self.page_window(h)
+        real=h.controller.work.win;tries=[]
+        def slow_once(m,proof):
+            tries.append(h.clock.value)
+            if len(tries)==1:h.clock.value+=50;raise TimeoutError('stall')
+            return real(m,proof)
+        h.controller.work.win=slow_once
+        for _ in range(6):h.controller.step()
+        self.assertGreaterEqual(len(tries),2)
+        self.assertEqual(refused,[])
+        self.assertEqual(effects(h),[('list',1),('move',1)])
+        self.assertEqual(h.store.db.execute("SELECT count(*) FROM c4_members WHERE state='WON_ACCOUNTED'").fetchone()[0],1)
+        pending=[json.loads(b) for b, in h.store.db.execute("SELECT body FROM c4_metrics WHERE kind='WIN_PENDING'")]
+        self.assertEqual([p['error'] for p in pending],['TimeoutError:stall'])
+
+    def test_1_a_fresh_win_costs_no_extra_watched_read(self):
+        h=self.make();won(h);refused=self.page_window(h)
+        for _ in range(6):h.controller.step()
+        self.assertEqual(refused,[])
+        self.assertIsNone(h.controller.win_watch_at)
+        self.assertEqual(h.store.db.execute("SELECT count(*) FROM c4_members WHERE state='WON_ACCOUNTED'").fetchone()[0],1)
+
     def test_1_bad_listing_readbacks_cannot_account_for_win_or_replay(self):
         for mode in ('price','duration','physical','trade','state','missing'):
             h=self.make();won(h);h.controller.step()
