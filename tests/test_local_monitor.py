@@ -161,6 +161,21 @@ class WaveRestartTests(unittest.TestCase):
                          dict(kind='FAULT',diagnostic='PERSISTENT_AUTH_FAILURE',generation=GEN)):
             self.assertEqual(self.restart(incident),(None,[]),incident)
 
+    def test_a_failed_page_recovery_relaunches_behind_a_refresh_sharing_the_hourly_cap(self):
+        failed=dict(kind='FAULT',diagnostic='DOCUMENT_RECOVERY_FAILED',generation=GEN)
+        lm.append(self.p['launches'],dict(self.row,wave_refresh_after=0))
+        out,launched=self.restart(failed)
+        self.assertEqual(len(launched),1);a=launched[0]
+        self.assertTrue(a.refresh_on_start and a.auto_restart)
+        self.assertIn('failed page recovery',a.note);self.assertIn(GEN[:8],a.note)
+        for minute in range(31,31+lm.AUTO_RESTARTS_PER_HOUR):
+            lm.append(self.p['launches'],dict(self.row,generation='a'*32,state='intent',auto_restart=True,
+                                              at=f'2026-11-21T20:{minute:02d}:00+00:00'))
+        lm.append(self.p['launches'],dict(self.row))
+        self.assertEqual(self.restart(failed),(None,[]),'a page that never gets ready only uses up the budget')
+        self.assertEqual(lm.lines(self.p['incidents'])[-1]['diagnostic'],'AUTO_RESTART_BUDGET_EXHAUSTED')
+        self.assertEqual(self.restart(dict(failed,kind='OPERATOR_STOP')),(None,[]))
+
     def test_a_refused_launch_is_recorded(self):
         def refuse(a,p):raise SystemExit('refused: an operational runtime already owns the lock')
         out=lm.restart_after_wave(dict(kind='FAULT',diagnostic='DENIAL_WAVE_RESTART',generation=GEN),self.p,

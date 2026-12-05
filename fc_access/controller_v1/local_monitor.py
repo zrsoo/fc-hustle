@@ -2,7 +2,7 @@
 
     launch   start a new operational service generation plus a detached watcher
     watch    (internal) health every --interval s; on fault: owned stop + incident;
-             after a DENIAL_WAVE_RESTART, page-hang or freshness stop: a new generation behind a page refresh
+             after a DENIAL_WAVE_RESTART, page-hang, freshness or page-recovery stop: a new generation behind a page refresh
     status   compact view for a periodic check-in: health, runtime, incident, events
     follow   read-only live view for a terminal (closing it never stops anything)
     stop     operator stop of the current generation (labelled as such)
@@ -12,8 +12,9 @@ The watcher replaces the orchestrator's quota-free health check: it uses the sam
 the same way (same generation, gap <= 2*interval + timeout). The only restart
 it makes is after the runtime stopped itself on a 461 wave (--wave-refresh-after),
 on a hung page (PERSISTENT_MISSING_DIAGNOSTICS: the page stopped answering, so
-requests fail with no wire evidence until it reloads) or on a freshness stop
-(NO_FRESH_NATIVE_SUCCESS: no EA success for 90 s, no sign-in failure): the same configuration
+requests fail with no wire evidence until it reloads) on a freshness stop
+(NO_FRESH_NATIVE_SUCCESS: no EA success for 90 s, no sign-in failure) or after a failed
+start-up page recovery (DOCUMENT_RECOVERY_FAILED): the same configuration
 again, behind a page refresh, at most AUTO_RESTARTS_PER_HOUR times per hour in all. Diagnosis, fixes and every other `launch`
 are done by the person or agent checking in. Every generation is new; launch intents are journaled before spawn
 and never replayed. Files live in private-captures/controller-v1/local-monitor.
@@ -240,7 +241,15 @@ PAGE_HANG = 'PERSISTENT_MISSING_DIAGNOSTICS'
 # network entry; the bot stayed down 1.5 h. A refresh and a new generation is
 # the recovery (user 2026-12-05); a network still down only uses up the budget.
 NO_FRESH = 'NO_FRESH_NATIVE_SUCCESS'
-RESTART_CAUSES = {WAVE_RESTART: 'a 461 wave', PAGE_HANG: 'a page hang', NO_FRESH: 'a freshness stop'}
+# The start-up page recovery ran out of steps before the Web App was ready. Live
+# 2026-12-05 17:34: after a reload the page reported ready one observation after
+# the step budget ended (a slow load with the tab in the background while the
+# user used Edge); the bot stayed down 40 min. Another try is the recovery (user
+# 2026-12-05). A security challenge (CAPTCHA, two-factor) stops as
+# USER_SECURITY_CHALLENGE instead and is never relaunched: it goes to the user.
+RECOVERY_FAILED = 'DOCUMENT_RECOVERY_FAILED'
+RESTART_CAUSES = {WAVE_RESTART: 'a 461 wave', PAGE_HANG: 'a page hang', NO_FRESH: 'a freshness stop',
+                  RECOVERY_FAILED: 'a failed page recovery'}
 AUTO_RESTARTS_PER_HOUR = 6
 
 
