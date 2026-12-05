@@ -137,6 +137,30 @@ class WaveRestartTests(unittest.TestCase):
                          dict(kind='FAULT',diagnostic='PERSISTENT_HELPER_FAILURE',generation=GEN)):
             self.assertEqual(self.restart(incident),(None,[]),incident)
 
+    def test_a_freshness_stop_relaunches_behind_a_refresh_sharing_the_hourly_cap(self):
+        stale=dict(kind='FAULT',diagnostic='NO_FRESH_NATIVE_SUCCESS',generation=GEN)
+        lm.append(self.p['launches'],dict(self.row,wave_refresh_after=0))  # needs no wave setting
+        out,launched=self.restart(stale)
+        self.assertEqual(len(launched),1);a=launched[0]
+        self.assertTrue(a.refresh_on_start and a.auto_restart)
+        self.assertEqual((a.margin,a.bands,a.auth_measure),(200,'1000:11000','relogin'),'the same configuration')
+        self.assertIn('freshness stop',a.note);self.assertIn(GEN[:8],a.note)
+        for minute in range(31,31+lm.AUTO_RESTARTS_PER_HOUR):
+            lm.append(self.p['launches'],dict(self.row,generation='a'*32,state='intent',auto_restart=True,
+                                              at=f'2026-11-21T20:{minute:02d}:00+00:00'))
+        lm.append(self.p['launches'],dict(self.row))
+        self.assertEqual(self.restart(stale),(None,[]),'a network still down only uses up the budget')
+        self.assertEqual(lm.lines(self.p['incidents'])[-1]['diagnostic'],'AUTO_RESTART_BUDGET_EXHAUSTED')
+
+    def test_a_freshness_stop_by_an_operator_or_without_a_recovery_config_never_relaunches(self):
+        lm.append(self.p['launches'],dict(self.row,recovery_config=None))
+        self.assertEqual(self.restart(dict(kind='FAULT',diagnostic='NO_FRESH_NATIVE_SUCCESS',generation=GEN)),(None,[]))
+        lm.append(self.p['launches'],dict(self.row))
+        for incident in (dict(kind='OPERATOR_STOP',diagnostic='NO_FRESH_NATIVE_SUCCESS',generation=GEN),
+                         dict(kind='FAULT',diagnostic='NO_FRESH_NATIVE_SUCCESS',generation='f'*32),
+                         dict(kind='FAULT',diagnostic='PERSISTENT_AUTH_FAILURE',generation=GEN)):
+            self.assertEqual(self.restart(incident),(None,[]),incident)
+
     def test_a_refused_launch_is_recorded(self):
         def refuse(a,p):raise SystemExit('refused: an operational runtime already owns the lock')
         out=lm.restart_after_wave(dict(kind='FAULT',diagnostic='DENIAL_WAVE_RESTART',generation=GEN),self.p,

@@ -267,7 +267,7 @@ class Controller:
         j.begin(bid,asdict(self.config),self.now().isoformat())
         burst=None;handoff=None;expiry_misses=0;long_skips=0;retries={};denied=0;attempted=0;coin_skips=0;accepted=0
         page=None;pages_skipped=0
-        found=None;n_eligible=None;n_selected=None;band=None;spendable=None;spendable_start=None;min_skipped=None;cheapest=None
+        found=None;n_eligible=None;n_selected=None;band=None;spendable=None;spendable_start=None;min_skipped=None;cheapest=None;floor=None
         interleaved=self.config.interleave and any(self._needs_status(m) for m in j.members())
         price_before=dict(self.market.stats)
         try:
@@ -394,9 +394,13 @@ class Controller:
                     cap=cap,resale_price=resale,quote=asdict(quote)))
                 if t['trade_id'] in retries:eligible[-1]['retry_of']=retries[t['trade_id']]
             n_eligible=len(eligible)
-            if eligible:
-                cheapest=min(c['cap'] for c in eligible)
-                self.band_floor[tuple(band)]=(cheapest,self.clock())
+            if eligible:cheapest=min(c['cap'] for c in eligible)
+            # The band's floor is a price, not a timing: the cheapest bid limit of any
+            # listing on the page, whatever its time left (user 2026-12-05, after a
+            # page with one auction inside the entry window set 11,750 for an hour
+            # while auctions at ~3,100 sat a few minutes further down the page).
+            floor=self._page_floor(discovery['result']['auctions'],cheapest)
+            if floor is not None:self.band_floor[tuple(band)]=(floor,self.clock())
             # Complete physical inventory plus all known participations. A failed
             # watch/inventory read is unknown authority, never an empty pipeline.
             # Lost targets are cleared only by MAINTENANCE at capacity; a full
@@ -531,7 +535,7 @@ class Controller:
                      long_skips=long_skips,retries=len(retries),denied=denied,attempted=attempted,coin_skips=coin_skips,
                      band=list(band) if band else None,found=found,eligible=n_eligible,selected=n_selected,
                      page=page,pages_skipped=pages_skipped,
-                     spendable_start=spendable_start,spendable_end=spendable,min_skipped_cap=min_skipped,cheapest_cap=cheapest,
+                     spendable_start=spendable_start,spendable_end=spendable,min_skipped_cap=min_skipped,cheapest_cap=cheapest,band_floor=floor,
                      searches_last_hour=self.searches_last_hour(),interleaved=interleaved,quick=quick,
                      state=self.store.db.execute('SELECT state FROM c4_policy_batches WHERE id=?',(bid,)).fetchone()[0])
             if interleaved:self._overrun_check(bid,'ACQUIRING',end-start)
@@ -592,6 +596,39 @@ class Controller:
             self.journal.metric(bid,'PRICE_RULES_RECHECK',target=candidate['target'],error=error_code(error));return
         self.journal.metric(bid,'PRICE_RULES_RECHECK',target=candidate['target'],disagreements=disagreements)
         if disagreements:self.rules_prepared=None
+
+    def _page_floor(self, rows, cheapest=None):
+        """Cheapest bid limit among all listings of a discovery page, from what the
+        bot already holds (cached quote, stored card limits): never a search. Rows
+        that cannot be bid on at their limit do not count. cheapest: the cheapest
+        limit of the round's auctions inside the entry window, if any."""
+        caps=[cheapest] if cheapest is not None else []
+        if not self.config.stored_price_rules:return min(caps,default=None)
+        by_version={}
+        for row in rows:
+            try:
+                if row['trade_state']!='active' or row['bid_state'] not in {'none','outbid'} or row['item']['untradeable'] is not False:continue
+                version=row['item']['definition_id']
+                if version not in by_version:
+                    by_version[version]=self.market.load(key=CardKey(version)) if self._ready(version) else None
+                rules=by_version[version]
+                if rules is None:continue
+                # The cached quote only (the low a bid would use), never a search.
+                a=self.adapter.native
+                cached=self.pricing.cache.get(a.context,version,now=a.now(),source=a.source)
+                comps=[c['row']['buy_now_price'] for c in (cached or {}).get('comparables') or []
+                       if c['row']['trade_id']!=row['trade_id'] and c['row']['item']['item_id']!=row['item']['item_id']]
+                if not comps:continue
+                resale=min(comps);cap=affordable_cap(rules,resale,self.config.margin)
+                if cap is None:continue
+                if self.config.step_up:
+                    arm=step_up_arm(row['trade_id'],self.config.step_up)
+                    cap=min(cap,rules.floor(int(arm*resale)//50*50) or 0)
+                minimum=self._minimum(row,rules)
+                if minimum is None or minimum>cap or row['buy_now_price'] and minimum>=row['buy_now_price']:continue
+                caps.append(cap)
+            except Exception:continue
+        return min(caps,default=None)
 
     def _minimum(self, row, rules):
         return rules.minimum_bid(definition_id=row['item']['definition_id'],platform=self.adapter.context['platform'],
@@ -983,7 +1020,7 @@ class Controller:
             b=json.loads(body);band=tuple(b.get('band') or ())
             if band not in {tuple(x) for x in self.config.bands} or band in self.band_floor:continue
             age=max(0.,(now-stamp(b['at'])).total_seconds()) if b.get('at') else self.config.band_recheck
-            self.band_floor[band]=(b['cheapest_cap'],self.clock()-age)
+            self.band_floor[band]=(b.get('band_floor') or b['cheapest_cap'],self.clock()-age)
 
     def _band_scores(self):
         """Per band: expected profit per coin-hour of its settled auctions. Profit

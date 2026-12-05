@@ -2,7 +2,7 @@
 
     launch   start a new operational service generation plus a detached watcher
     watch    (internal) health every --interval s; on fault: owned stop + incident;
-             after a DENIAL_WAVE_RESTART or page-hang stop: a new generation behind a page refresh
+             after a DENIAL_WAVE_RESTART, page-hang or freshness stop: a new generation behind a page refresh
     status   compact view for a periodic check-in: health, runtime, incident, events
     follow   read-only live view for a terminal (closing it never stops anything)
     stop     operator stop of the current generation (labelled as such)
@@ -10,9 +10,10 @@
 The watcher replaces the orchestrator's quota-free health check: it uses the same
 `operational.health` and `operational.stop`, counts consecutive healthy seconds
 the same way (same generation, gap <= 2*interval + timeout). The only restart
-it makes is after the runtime stopped itself on a 461 wave (--wave-refresh-after)
-or on a hung page (PERSISTENT_MISSING_DIAGNOSTICS: the page stopped answering, so
-requests fail with no wire evidence until it reloads): the same configuration
+it makes is after the runtime stopped itself on a 461 wave (--wave-refresh-after),
+on a hung page (PERSISTENT_MISSING_DIAGNOSTICS: the page stopped answering, so
+requests fail with no wire evidence until it reloads) or on a freshness stop
+(NO_FRESH_NATIVE_SUCCESS: no EA success for 90 s, no sign-in failure): the same configuration
 again, behind a page refresh, at most AUTO_RESTARTS_PER_HOUR times per hour in all. Diagnosis, fixes and every other `launch`
 are done by the person or agent checking in. Every generation is new; launch intents are journaled before spawn
 and never replayed. Files live in private-captures/controller-v1/local-monitor.
@@ -233,7 +234,13 @@ WAVE_RESTART = 'DENIAL_WAVE_RESTART'
 # answering (live 2026-11-23: a balance read timed out, then the bridge refused
 # everything until a reload). A refresh is the recovery.
 PAGE_HANG = 'PERSISTENT_MISSING_DIAGNOSTICS'
-RESTART_CAUSES = {WAVE_RESTART: 'a 461 wave', PAGE_HANG: 'a page hang'}
+# No EA success for 90 s without any sign-in failure (a sign-in failure stops as
+# PERSISTENT_AUTH_FAILURE and goes to relogin). Live 2026-12-05 09:41: the laptop
+# switched to battery, the network adapters were reset and two reads got no
+# network entry; the bot stayed down 1.5 h. A refresh and a new generation is
+# the recovery (user 2026-12-05); a network still down only uses up the budget.
+NO_FRESH = 'NO_FRESH_NATIVE_SUCCESS'
+RESTART_CAUSES = {WAVE_RESTART: 'a 461 wave', PAGE_HANG: 'a page hang', NO_FRESH: 'a freshness stop'}
 AUTO_RESTARTS_PER_HOUR = 6
 
 

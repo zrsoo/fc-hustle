@@ -12,6 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 from controller_policy_fixture import Harness
+from native_price_fixture import auction
 from controller_work_fixture import harness, won, effects
 from fc_access.controller_v1.config import ControllerConfig
 from fc_access.controller_v1.controller import Controller
@@ -218,6 +219,74 @@ class SecondsLeft(Base):
         self.assertEqual((c.stored_price_rules, c.min_seconds_left), (True, 10))
         plain = controller_config(lm.parser().parse_args(['launch']))
         self.assertEqual((plain.stored_price_rules, plain.min_seconds_left), (False, 60))
+
+
+class PageFloor(Base):
+    """A band's floor is the cheapest bid limit of any listing on its search page,
+    whatever the time left (user 2026-12-05), from cached quotes only: never a
+    search. Bidding still takes only auctions inside the entry window."""
+    BAND = (1000, 11000)
+
+    def make_floor(self):
+        h = self.make(0, rules=self.store(), stored_price_rules=True, bands=(self.BAND,), max_auction_seconds=340)
+        h.controller.WARM_VALUES = ()
+        h.ea.offers = [auction(123, 12000, 1000), auction(456, 4000, 1001)]
+        return h
+
+    def round(self, h, *rows):
+        h.ea.rows[:] = list(rows)
+        h.controller._acquire(); h.controller.journal.checkpoint(phase='ACQUIRING')
+        return h.metrics('ACQUISITION')[-1]
+
+    def pricing(self, h):
+        return [c for c in h.calls('search') if c['command']['params']['purpose'] == 'pricing']
+
+    def ending(self, definition_id, n, expires):
+        row = auction(definition_id, 15000, n); row['expires'] = expires
+        return row
+
+    def test_cheap_listing_outside_the_window_sets_the_floor_without_a_search(self):
+        h = self.make_floor()
+        first = self.round(h, self.ending(123, 1, 300), self.ending(456, 2, 300))   # both priced and cached
+        cheap = min(m['cap'] for m in h.controller.journal.members() if m['target']['definition_id'] == 456)
+        dear = min(m['cap'] for m in h.controller.journal.members() if m['target']['definition_id'] == 123)
+        self.assertLess(cheap, dear)
+        self.assertEqual(first['band_floor'], cheap)
+        searches, bids = len(self.pricing(h)), len(h.calls('bid'))
+        # Only the dear card is inside the window; the cheap one ends in 15 minutes.
+        second = self.round(h, self.ending(123, 3, 300), self.ending(456, 4, 900))
+        self.assertEqual(second['cheapest_cap'], dear, 'the window still decides what is bid on')
+        self.assertEqual(second['band_floor'], cheap)
+        self.assertEqual(h.controller.band_floor[self.BAND][0], cheap)
+        self.assertEqual(len(self.pricing(h)), searches, 'no price search for the floor')
+        bid_on = {c['command']['params']['target']['trade_id'] for c in h.calls('bid')[bids:]}
+        self.assertEqual(bid_on, {self.ending(123, 3, 0)['trade_id']}, 'never a bid outside the window')
+
+    def test_a_listing_without_a_cached_quote_neither_counts_nor_costs_a_search(self):
+        h = self.make_floor()
+        self.round(h, self.ending(123, 1, 300))
+        searches = len(self.pricing(h))
+        dear = h.controller.band_floor[self.BAND][0]
+        second = self.round(h, self.ending(123, 2, 300), self.ending(456, 3, 900))   # 456 never priced
+        self.assertEqual(len(self.pricing(h)), searches)
+        self.assertEqual(second['band_floor'], dear)
+
+    def test_a_page_with_nothing_in_the_window_still_sets_the_floor(self):
+        h = self.make_floor()
+        self.round(h, self.ending(456, 1, 300))
+        cheap = h.controller.band_floor[self.BAND][0]
+        h.controller.band_floor.clear()
+        later = self.round(h, self.ending(456, 2, 900))
+        self.assertEqual((later['eligible'], later['band_floor']), (0, cheap))
+        self.assertEqual(h.controller.band_floor[self.BAND][0], cheap)
+
+    def test_a_restart_restores_the_page_floor(self):
+        h = self.make_floor()
+        self.round(h, self.ending(123, 1, 300), self.ending(456, 2, 300))
+        self.round(h, self.ending(123, 3, 300), self.ending(456, 4, 900))
+        cheap = h.controller.band_floor[self.BAND][0]
+        again = configured(h, rules=h.controller.rules, stored_price_rules=True, bands=(self.BAND,), max_auction_seconds=340)
+        self.assertEqual(again.controller.band_floor[self.BAND][0], cheap)
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)
