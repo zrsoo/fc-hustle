@@ -14,6 +14,13 @@ from fc_access.production_v1.bulk import parameters, classify, assess_effect as 
 from fc_access.production_v1.resale import assess_effect as resale_effect
 from fc_access.production_v1.prices import CardKey
 
+# Price-helper answers count only for 30 s (parse_helpers max_age), so only the newest
+# commands can hold one; the runtime sends about one command every 2 s. Scanning the
+# whole history read every command body of a 4.5 GB database: about 50 s after a quiet
+# hour, long enough for the step's own fresh answers to age out (live 2026-12-06 01:23
+# Romania: native_tick_required ~60 s after a verified win).
+HELPER_TAIL = 5000
+
 
 def shared_read(store, cid, op):
     saved=store.db.execute('SELECT body,state,result FROM c4_commands WHERE id=?',(cid,)).fetchone()
@@ -207,7 +214,8 @@ def listing_rules(store,p,definition_id,start_limit=None):
     caps=shared_read(store,p['caps_read_id'],'caps')['result']['caps']
     if caps['definition_id']!=definition_id or not caps['minimum']<=p['starting_bid']<p['buy_now_price']<=caps['maximum'] or p['duration']!=3600:raise ValueError('native_caps_required')
     probes={}
-    for cid, in store.db.execute("SELECT id FROM c4_commands WHERE state='DONE' AND json_extract(body,'$.operation')='price_helpers'"):
+    tail=store.db.execute('SELECT coalesce(max(rowid),0) FROM c4_commands').fetchone()[0]-HELPER_TAIL
+    for cid, in store.db.execute("SELECT id FROM c4_commands WHERE rowid>? AND state='DONE' AND json_extract(body,'$.operation')='price_helpers'",(tail,)):
         try:v=shared_read(store,cid,'price_helpers')
         except ValueError:continue
         probes.update(((r['direction'],r['value']),r['price']) for r in v['result']['probes'])

@@ -179,6 +179,22 @@ class Acceptance(unittest.TestCase):
         self.assertIsNone(h.controller.win_watch_at)
         self.assertEqual(h.store.db.execute("SELECT count(*) FROM c4_members WHERE state='WON_ACCOUNTED'").fetchone()[0],1)
 
+    def test_1_listing_rules_read_only_the_newest_commands(self):
+        # The price-helper scan reads only the newest HELPER_TAIL commands (answers older
+        # than 30 s never count): with no tail the win's own fresh answers are not seen and
+        # the move is refused before any intent; with the default tail it lists.
+        import fc_access.controller_v1.work as work
+        for tail,listed in ((0,False),(work.HELPER_TAIL,True)):
+            h=self.make();won(h)
+            with patch.object(work,'HELPER_TAIL',tail):
+                for _ in range(6):h.controller.step()
+            accounted=h.store.db.execute("SELECT count(*) FROM c4_members WHERE state='WON_ACCOUNTED'").fetchone()[0]
+            self.assertEqual(accounted,1 if listed else 0,tail)
+            self.assertEqual(effects(h),[('list',1),('move',1)] if listed else [],tail)
+            if not listed:
+                errors={json.loads(b)['error'] for b, in h.store.db.execute("SELECT body FROM c4_metrics WHERE kind='WIN_PENDING'")}
+                self.assertEqual(errors,{'ValueError:native_tick_required'})
+
     def test_1_bad_listing_readbacks_cannot_account_for_win_or_replay(self):
         for mode in ('price','duration','physical','trade','state','missing'):
             h=self.make();won(h);h.controller.step()
