@@ -865,7 +865,13 @@ class Controller:
             prices=[r['buy_now_price'] for r in rows if r.get('item',{}).get('definition_id')==definition_id and
                     r.get('trade_state')=='active' and r.get('buy_now_price')]
             at=(v.get('freshness') or {}).get('network_at')
-            self.market_data.record(definition_id,stamp(at).timestamp() if at else self.now().timestamp(),source,prices)
+            when=stamp(at).timestamp() if at else self.now().timestamp()
+            self.market_data.record(definition_id,when,source,prices)
+            # Every listing of the page too (user 2026-12-05), with the page's max-buy cap.
+            net=(v.get('result') or {}).get('network') or []
+            max_buy=((net[0].get('query') or {}).get('maxb') if net and type(net[0]) is dict else None)
+            if type(max_buy) is str and max_buy.isdigit():max_buy=int(max_buy)
+            self.market_data.record_listings(definition_id,when,source,rows,max_buy=max_buy)
         except Exception:pass
 
     def _market_targets(self):

@@ -7,6 +7,8 @@ One row per observation of a card's market:
 - 'final'  : the final price of an auction we bid on (no request).
 Search rows store the cheapest and median buy-now of the first result page (the
 21 listings EA returns), so samples from different sources are comparable.
+listings_v1 keeps every listing of those pages, one row each (user 2026-12-05),
+with the page's max-buy cap: no extra request, only what the search returned.
 """
 from pathlib import Path
 import sqlite3
@@ -23,7 +25,11 @@ class MarketData:
             CREATE TABLE IF NOT EXISTS samples_v1(definition_id INTEGER NOT NULL, at REAL NOT NULL,
                 source TEXT NOT NULL, min_price INTEGER, median_price INTEGER, n INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS samples_v1_def_at ON samples_v1(definition_id, at);
-            CREATE INDEX IF NOT EXISTS samples_v1_at ON samples_v1(at);''')
+            CREATE INDEX IF NOT EXISTS samples_v1_at ON samples_v1(at);
+            CREATE TABLE IF NOT EXISTS listings_v1(definition_id INTEGER NOT NULL, at REAL NOT NULL,
+                source TEXT NOT NULL, max_buy INTEGER, trade_id TEXT, buy_now INTEGER, starting_bid INTEGER,
+                current_bid INTEGER, expires INTEGER);
+            CREATE INDEX IF NOT EXISTS listings_v1_def_at ON listings_v1(definition_id, at);''')
         self.db.commit()
 
     def record(self, definition_id, at, source, prices):
@@ -36,6 +42,18 @@ class MarketData:
             self.db.execute('INSERT INTO samples_v1 VALUES(?,?,?,?,?,?)',
                             (definition_id, at, source, min(prices) if prices else None,
                              int(statistics.median(prices)) if prices else None, len(prices)))
+
+    def record_listings(self, definition_id, at, source, rows, max_buy=None):
+        """Every listing of one search page for this card (active, with a buy-now)."""
+        if source not in {'quote', 'held', 'index'} or type(definition_id) is not int:
+            raise ValueError('invalid_market_listings')
+        keep = [(definition_id, at, source, max_buy if type(max_buy) is int else None, r.get('trade_id'),
+                 r.get('buy_now_price'), r.get('starting_bid'), r.get('current_bid'), r.get('expires'))
+                for r in rows if (r.get('item') or {}).get('definition_id') == definition_id and
+                r.get('trade_state') == 'active' and type(r.get('buy_now_price')) is int and r['buy_now_price'] > 0]
+        if keep:
+            with self.db:
+                self.db.executemany('INSERT INTO listings_v1 VALUES(?,?,?,?,?,?,?,?,?)', keep)
 
     def last_at(self, definition_id, sources):
         q = ','.join('?'*len(sources))

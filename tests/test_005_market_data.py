@@ -76,6 +76,39 @@ class Passive(Base):
         self.assertEqual(self.rows(h.controller.market_data, 'final'), [(777, 'final', 5600, 5600, 1)])
 
 
+class Listings(Base):
+    """Every listing of each price search is kept (user 2026-12-05), at no request cost."""
+    def listings(self, m):
+        return list(m.db.execute('SELECT definition_id,source,max_buy,trade_id,buy_now,starting_bid,current_bid,expires FROM listings_v1'))
+
+    def test_each_listing_of_a_pricing_search_is_stored(self):
+        h = self.policy()
+        h.controller._acquire()
+        m = h.controller.market_data
+        quotes = self.rows(m, 'quote'); rows = self.listings(m)
+        self.assertEqual(len(rows), sum(q[4] for q in quotes), 'one row per listing counted in the summaries')
+        self.assertTrue(all(r[0] == 123 and r[1] == 'quote' and r[3] and r[4] > 0 for r in rows))
+        self.assertEqual(min(r[4] for r in rows), min(q[2] for q in quotes), 'the cheapest listing matches the summary')
+        self.assertEqual(len(h.calls('bid')), 3, 'trading is unchanged')
+
+    def test_only_active_listings_of_the_card(self):
+        m = self.market()
+        rows = [dict(item=dict(definition_id=5), trade_state='active', trade_id='a', buy_now_price=900, starting_bid=800, current_bid=0, expires=300),
+                dict(item=dict(definition_id=6), trade_state='active', trade_id='b', buy_now_price=700),
+                dict(item=dict(definition_id=5), trade_state='closed', trade_id='c', buy_now_price=600),
+                dict(item=dict(definition_id=5), trade_state='active', trade_id='d', buy_now_price=0)]
+        m.record_listings(5, 1.0, 'quote', rows, max_buy=1000)
+        self.assertEqual(self.listings(m), [(5, 'quote', 1000, 'a', 900, 800, 0, 300)])
+        with self.assertRaises(ValueError): m.record_listings(5, 1.0, 'final', rows)
+
+    def test_a_failing_store_never_stops_pricing(self):
+        h = self.policy()
+        def broken(*a, **k): raise RuntimeError('disk full')
+        h.controller.market_data.record_listings = broken
+        h.controller._acquire()
+        self.assertEqual(len(h.calls('bid')), 3)
+
+
 class IdleCollection(Base):
     def until(self, h, seconds=100):
         return h.clock.clock()+seconds
