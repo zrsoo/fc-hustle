@@ -26,6 +26,7 @@ from .config import ControllerConfig
 from .executor import SerializedExecutor
 from .journal import BatchJournal
 from .collector import below
+from . import weekly
 from .semantic import search_refused
 
 
@@ -163,6 +164,7 @@ class Controller:
         # Dispatch-time listing authority (work.validate) reads the same markup.
         store.list_markup=self.config.list_markup
         store.list_start=self.config.list_start
+        store.weekly_markup=self.config.weekly_markup
         from .work import Work
         self.work=Work(self)
         self.last_cycle=None
@@ -1180,6 +1182,7 @@ class Controller:
         now=self.clock()
         if self.config.relist_only:return 'RELIST_ONLY'
         if self.monitor and not self.monitor.recipe['trading']:return 'DRAIN'
+        if self._weekly_hold():return 'WEEKLY_'+weekly.phase(self.now())
         if now<self.search_hold_until:return 'SEARCH_THROTTLED'
         if now<self.bid_hold_until:return 'BID_THROTTLED'
         if now<self.denial_hold_until:return 'DENIAL_BURST'
@@ -1193,6 +1196,11 @@ class Controller:
             if credits is None or self._fitting_band(credits-self._reserved(),peek=True) is None:return 'COINS_RESERVED'
             self.coins_short=False
         return None
+
+    def _weekly_hold(self):
+        """Weekly book: no new bids from Thursday 00:00 to Saturday 00:00 (Romania): sales
+        collect coins for Saturday's buying, and nothing is bought into Friday's crash."""
+        return self.config.weekly and weekly.phase(self.now()) in (weekly.SAVING,weekly.FRIDAY_CRASH)
 
     def _window_closed(self):
         """Interleave: acquisition waits (managing resumes) unless the soonest live
@@ -1245,6 +1253,8 @@ class Controller:
         if self.monitor:
             self.monitor.load_recipe()
             if not self.monitor.recipe['trading']:reasons.append(('DRAIN',30.))
+        if self._weekly_hold():
+            reasons.append(('WEEKLY_'+weekly.phase(self.now()),min(weekly.phase_end(self.now()),300.)))
         if now<self.search_hold_until:reasons.append(('SEARCH_THROTTLED',self.search_hold_until-now))
         if now<self.bid_hold_until:reasons.append(('BID_THROTTLED',self.bid_hold_until-now))
         if now<self.denial_hold_until:reasons.append(('DENIAL_BURST',self.denial_hold_until-now))

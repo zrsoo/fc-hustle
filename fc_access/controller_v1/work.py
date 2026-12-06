@@ -13,6 +13,7 @@ from fc_access.production_v1.contracts import stamp
 from fc_access.production_v1.bulk import parameters, classify, assess_effect as bulk_effect
 from fc_access.production_v1.resale import assess_effect as resale_effect
 from fc_access.production_v1.prices import CardKey
+from . import weekly
 
 # Price-helper answers count only for 30 s (parse_helpers max_age), so only the newest
 # commands can hold one; the runtime sends about one command every 2 s. Scanning the
@@ -168,7 +169,17 @@ def validate(store, c):
     if not row:raise ValueError('known_win_required')
     member=json.loads(row[0]);t=member['target']
     markup=getattr(store,'list_markup',0) if p.get('duration')==3600 and 'starting_bid' in p else 0
-    if t!={k:p[k] for k in ('trade_id','item_id','definition_id')} or not member['resale_price']<=p['buy_now_price']<=member['resale_price']+markup:
+    held=book_of(store,p['item_id'],p['paid'])=='weekly'
+    if held:
+        # A weekly card: +weekly_markup after tax on what we paid, one tick start, never repriced.
+        # Never below +markup on the cost; at most a tick or two above it, or the flip price when
+        # the card was won far under its low.
+        w=getattr(store,'weekly_markup',0.20);price=p['buy_now_price']
+        if (t!={k:p[k] for k in ('trade_id','item_id','definition_id')} or p.get('duration')!=3600 or 'starting_bid' not in p or
+                price<weekly.target_price(p['paid'],w) or
+                not (weekly.price_allowed(price,p['paid'],w) or member['resale_price']<=price<=member['resale_price']+markup)):
+            raise ValueError('stored_policy_required')
+    elif t!={k:p[k] for k in ('trade_id','item_id','definition_id')} or not member['resale_price']<=p['buy_now_price']<=member['resale_price']+markup:
         raise ValueError('stored_policy_required')
     # Re-establish terminal physical ownership and cost at dispatch. There is no
     # inference from HTTP success, a balance delta or a market comparable.
@@ -189,8 +200,17 @@ def validate(store, c):
         if not pile or not pile['coverage']['complete'] or len(pile['result']['auctions'])>=50 or any(r['item']['item_id']==p['item_id'] for r in pile['result']['auctions']):raise ValueError('move_capacity_required')
     # A listing may start at the card's low (config.list_start 'low'); never above it
     # unless it is the one-tick start below the buy-now.
-    listing_rules(store,p,t['definition_id'],start_limit=member['resale_price'] if getattr(store,'list_start','tick')=='low' else None)
+    listing_rules(store,p,t['definition_id'],start_limit=member['resale_price'] if getattr(store,'list_start','tick')=='low' and not held else None)
     return before
+
+
+def book_of(store, item_id, paid):
+    """'weekly' or 'flip' as recorded when the card was first handled, else None."""
+    try:row=store.db.execute('SELECT book,paid FROM c4_books WHERE item_id=?',(item_id,)).fetchone()
+    except Exception:return None
+    if not row:return None
+    if row[1]!=paid:raise ValueError('book_paid_mismatch')
+    return row[0]
 
 
 def relisted_card(before,p):
@@ -259,6 +279,10 @@ class Work:
             before_read TEXT NOT NULL,state TEXT NOT NULL,at TEXT NOT NULL,dispatched_at TEXT,completed_at TEXT,
             proof TEXT,rejected_at TEXT NOT NULL,response TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS c4_tombstones_rejected(action TEXT NOT NULL,command_id TEXT PRIMARY KEY);
+          CREATE TABLE IF NOT EXISTS c4_books(item_id TEXT PRIMARY KEY,book TEXT NOT NULL,definition_id INTEGER NOT NULL,
+            paid INTEGER NOT NULL,at TEXT NOT NULL,detail TEXT NOT NULL);
+          CREATE TRIGGER IF NOT EXISTS c4_books_immutable BEFORE UPDATE ON c4_books
+            BEGIN SELECT RAISE(ABORT,'immutable_book'); END;
         ''')
         with self.s.lock,self.s.db:
             interval=timedelta(seconds=self.c.config.relist_interval)
@@ -534,12 +558,27 @@ class Work:
         win=moved['win'] if moved else self.c._read('watched')
         owned=self.c._read('owned_item',**t) if op=='move' else self.pile()
         rules=self.c.prices.load(key=CardKey(t['definition_id']))
-        price=m['resale_price']
-        markup=self.c.config.list_markup
-        if markup:
-            # Greatest legal native tick <= resale + markup, within card limits.
-            raised=rules.floor(min(m['resale_price']+markup,rules.maximum))
-            if raised and raised>m['resale_price']:price=raised
+        book=self.book(m,t,proof['paid'],pile)
+        flip=m['resale_price']
+        if self.c.config.list_markup:
+            raised=rules.floor(min(m['resale_price']+self.c.config.list_markup,rules.maximum))
+            if raised and raised>flip:flip=raised
+        if book=='weekly':
+            # Held at +weekly_markup after tax on what we paid, never below the flip price (a
+            # card won far under its low); the auction starts one tick below, so it never closes
+            # lower (user 2026-12-06: no selling at a loss).
+            price=weekly.listing_price(rules,proof['paid'],self.c.config.weekly_markup)
+            if price:price=max(price,flip)
+            pair=rules.validate_listing(price) if price else None
+            if pair is None or pair.status!='LISTABLE':
+                self.c.journal.metric(m['batch_id'],'WIN_LISTING_PENDING',target=t,book=book,
+                                      reason=pair.reason if pair else 'weekly_price_outside_card_limits');return False
+            params=dict(**t,paid=proof['paid'],owned_read_id=owned['command_id'],win_read_id=win['command_id'],
+                caps_read_id=rules.caps_read_id,starting_bid=pair.starting_bid,buy_now_price=price,duration=3600)
+            cid=self.dispatch(op,params)
+            return op=='list' and self.state(cid)=='CONFIRMED'
+        # Greatest legal native tick <= resale + markup, within card limits.
+        price=flip
         pair=rules.validate_listing(price)
         if pair.status!='LISTABLE':
             self.c.journal.metric(m['batch_id'],'WIN_LISTING_PENDING',target=t,reason=pair.reason);return False
@@ -555,6 +594,31 @@ class Work:
             caps_read_id=rules.caps_read_id,starting_bid=start,buy_now_price=price,duration=3600)
         cid=self.dispatch(op,params)
         return op=='list' and self.state(cid)=='CONFIRMED'
+
+    def book(self,m,t,paid,pile):
+        """The card's book, decided once at its first move or listing and kept (c4_books).
+        weekly: won during Saturday's buying window while the weekly book, counted from the
+        complete transfer-list read (cards not yet moved are not counted), holds at most
+        config.weekly_share of free coins plus the cost of every held card."""
+        known=book_of(self.s,t['item_id'],paid)
+        if known:return known
+        book,detail='flip',dict(phase=None)
+        if self.c.config.weekly:
+            ph=weekly.phase(self.s.now());detail=dict(phase=ph)
+            if ph==weekly.WEEKLY_BUY:
+                coins=self.c._credits()
+                ids={i for i, in self.s.db.execute("SELECT item_id FROM c4_books WHERE book='weekly'")}
+                rows=[r for r in pile['result']['auctions'] if r['item']['item_id']!=t['item_id'] and
+                      not (r['trade_state']=='closed' and (r.get('current_bid') or 0)>0)]
+                held=sum(r['item']['last_sale_price'] for r in rows)
+                held_weekly=sum(r['item']['last_sale_price'] for r in rows if r['item']['item_id'] in ids)
+                detail.update(coins=coins,held_cost=held,weekly_cost=held_weekly,share=self.c.config.weekly_share)
+                if coins is not None and weekly.is_weekly(held_weekly,paid,coins,held,self.c.config.weekly_share):book='weekly'
+        with self.s.lock,self.s.db:
+            self.s.db.execute('INSERT OR IGNORE INTO c4_books VALUES(?,?,?,?,?,?)',
+                              (t['item_id'],book,t['definition_id'],paid,self.s.now().isoformat(),encode(detail)))
+        self.c.journal.metric(m['batch_id'],'BOOK',target=t,book=book,paid=paid,**detail)
+        return book_of(self.s,t['item_id'],paid)
 
     def maintenance(self, *, scan=False):
         """One bounded serialized pass, after urgent status/rebid readbacks.

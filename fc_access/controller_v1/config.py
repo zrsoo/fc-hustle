@@ -108,6 +108,12 @@ class ControllerConfig:
     # Bands in priority order: each round searches the first band, and the next one only
     # after a round on the previous band found nothing to bid on (user 2026-12-04).
     band_fallback: bool = False
+    # Weekly book (weekly.py, user 2026-12-06): no new bids Thursday 00:00 to Saturday 00:00
+    # (Romania); Saturday 00:00 to Sunday 12:00 wins join the weekly book up to weekly_share of
+    # all assets and are listed at +weekly_markup after tax, held unsold at that price.
+    weekly: bool = False
+    weekly_share: float = 0.5
+    weekly_markup: float = 0.20
     # Price cards from a walk when a quote's second page is full (controller._walk_low).
     walk_low: bool = False
     # Runtime mode switch (monitor.py, step-up test only): two opening bids denied in a row,
@@ -195,6 +201,10 @@ class ControllerConfig:
         if type(self.band_fallback) is not bool or self.band_fallback and self.rank_bands:
             raise ValueError('invalid_controller_config')
         if type(self.walk_low) is not bool:
+            raise ValueError('invalid_controller_config')
+        if (type(self.weekly) is not bool or
+                any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 1
+                    for v in (self.weekly_share, self.weekly_markup))):
             raise ValueError('invalid_controller_config')
         if type(self.modes) is not bool or type(self.recipe) is not str or self.modes and (not self.step_up or self.collect or self.relist_only):
             raise ValueError('invalid_controller_config')

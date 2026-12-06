@@ -186,6 +186,8 @@ def launch(a, p=None):
     if a.holdout: service += ['--holdout']
     if a.modes: service += ['--modes']
     if a.walk_low: service += ['--walk-low']
+    if getattr(a, 'weekly', False):
+        service += ['--weekly', '--weekly-share', str(a.weekly_share), '--weekly-markup', str(a.weekly_markup)]
     if a.overlap: service += ['--overlap']
     if a.bid_styles: service += ['--bid-styles', a.bid_styles]
     if a.lean: service += ['--lean']
@@ -212,6 +214,7 @@ def launch(a, p=None):
                   max_auction_seconds=a.max_auction_seconds, search_budget=a.search_budget,
                   low_credit_hold=a.low_credit_hold, coin_reservation=a.coin_reservation,
                   interleave=a.interleave, watch_reserve=a.watch_reserve, bid_at_cap=a.bid_at_cap, step_up=a.step_up, holdout=a.holdout, overlap=a.overlap, bid_styles=a.bid_styles, lean=a.lean, entry_share=a.entry_share, bid_budget=a.bid_budget, bid_hourly=a.bid_hourly, list_start=a.list_start, band_fallback=a.band_fallback, walk_low=a.walk_low, modes=a.modes, recipe=a.recipe,
+                  weekly=getattr(a, 'weekly', False), weekly_share=getattr(a, 'weekly_share', 0.5), weekly_markup=getattr(a, 'weekly_markup', 0.20),
                   rank_bands=a.rank_bands, stored_price_rules=a.stored_price_rules,
                   min_seconds_left=a.min_seconds_left, relist_interval=a.relist_interval,
                   quote_max_age=a.quote_max_age, market_budget=a.market_budget,
@@ -461,7 +464,7 @@ def summarize(p, events=15):
     samples = lines(p['monitor']/f'samples-{generation}.jsonl')
     incidents = [i for i in lines(p['incidents']) if i['generation'] == generation]
     first = lines(p['launches'])[0]['at']
-    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'overlap', 'bid_styles', 'lean', 'entry_share', 'bid_budget', 'bid_hourly', 'list_start', 'band_fallback', 'walk_low', 'modes', 'recipe', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
+    out = dict(launch={k: launch_row.get(k) for k in ('generation', 'at', 'epoch_floor', 'measure', 'auth_measure', 'maintenance_gap', 'margin', 'list_markup', 'bands', 'max_auction_seconds', 'search_budget', 'low_credit_hold', 'coin_reservation', 'interleave', 'watch_reserve', 'bid_at_cap', 'step_up', 'holdout', 'overlap', 'bid_styles', 'lean', 'entry_share', 'bid_budget', 'bid_hourly', 'list_start', 'band_fallback', 'walk_low', 'weekly', 'weekly_share', 'weekly_markup', 'modes', 'recipe', 'rank_bands', 'stored_price_rules', 'min_seconds_left', 'relist_interval', 'quote_max_age', 'market_budget', 'discovery_pages', 'wave_refresh_after', 'card_relist', 'relist_only', 'collect', 'watch_final', 'state', 'breakaway', 'note')},
                trading=dict(this_run=trading(p['base'], launch_row['at']), since_first_launch=trading(p['base'], first),
                             all_time=trading(p['base'], None)),
                watcher_alive=bool(watcher_alive(p)), samples=len(samples),
@@ -578,6 +581,9 @@ def parser():
     l.add_argument('--bid-styles', default='', help='ways to raise a bid, drawn per auction: step,ladder,cap')
     l.add_argument('--overlap', action='store_true', help='short rounds during bidding wars, alternating by half hour')
     l.add_argument('--walk-low', action='store_true', help='price cards from a walk when a quote page is full')
+    l.add_argument('--weekly', action='store_true', help='weekly book: no bids Thu-Fri, Saturday wins held at +markup (weekly.py)')
+    l.add_argument('--weekly-share', type=float, default=0.5, help='weekly book: at most this share of all assets')
+    l.add_argument('--weekly-markup', type=float, default=0.20, help='weekly book: listing return after tax')
     l.add_argument('--modes', action='store_true', help='runtime switch between trading and monitoring (with --step-up)')
     l.add_argument('--recipe', default='', help='monitoring recipe JSON file, read again when it changes')
     l.add_argument('--holdout', action='store_true', help='read-only control group for the step-up test')

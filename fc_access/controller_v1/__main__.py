@@ -33,6 +33,7 @@ def controller_config(a):
                    watch_reserve=int(getattr(a,'watch_reserve',1) or 1),
                    holdout=bool(getattr(a,'holdout',False)),
                    overlap=bool(getattr(a,'overlap',False)),lean=bool(getattr(a,'lean',False)),entry_share=float(getattr(a,'entry_share',None) or 0.35),bid_budget=int(getattr(a,'bid_budget',0) or 0),list_start=getattr(a,'list_start',None) or 'tick',bid_hourly=int(getattr(a,'bid_hourly',0) or 0),band_fallback=bool(getattr(a,'band_fallback',False)),bid_styles=tuple(x for x in (getattr(a,'bid_styles',None) or '').split(',') if x),walk_low=bool(getattr(a,'walk_low',False)),
+                   weekly=bool(getattr(a,'weekly',False)),weekly_share=float(getattr(a,'weekly_share',None) or 0.5),weekly_markup=float(getattr(a,'weekly_markup',None) or 0.20),
                    modes=bool(getattr(a,'modes',False)),recipe=str(getattr(a,'recipe','') or ''),
                    step_up=parse_shares(getattr(a,'step_up',None)),
                    bid_at_cap=bool(getattr(a,'bid_at_cap',False)),
