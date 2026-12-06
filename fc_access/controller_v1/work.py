@@ -82,9 +82,15 @@ def confirmed_move(store, target):
     after=json.loads(proof)['after'];ac,av=retained_read(store,after['command_id'],'transfer_list')
     if av!=after or av['coverage']['complete'] is not True or ac['fences']!=c['fences'] or stamp(av['freshness']['network_at'])<stamp(completed):
         raise ValueError('independent_confirmed_move_inventory_required')
-    for cid, in store.db.execute("""SELECT id FROM c4_commands WHERE state='DONE'
+    # The proving read follows the move (observed after it completed), so only commands queued
+    # after the move's own row can count. Reading the whole history scanned every command body
+    # of a 4.5 GB database: ~47 s cold before a listing (live 2026-12-06 11:10 Romania, a
+    # missing-diagnostics stop right after it).
+    start=store.db.execute('SELECT rowid FROM c4_commands WHERE id=?',(c['id'],)).fetchone()
+    if not start:raise ValueError('independent_confirmed_move_effect_required')
+    for cid, in store.db.execute("""SELECT id FROM c4_commands WHERE rowid>? AND state='DONE'
         AND json_extract(body,'$.operation')='unassigned'
-        AND json_extract(body,'$.fences.owner')=? AND json_extract(result,'$.result.success')=1""",(c['fences']['owner'],)):
+        AND json_extract(body,'$.fences.owner')=? AND json_extract(result,'$.result.success')=1""",(start[0],c['fences']['owner'])):
         uc,uv=retained_read(store,cid,'unassigned');observed=stamp(uv['freshness']['network_at'])
         if uc['fences']!=c['fences'] or not stamp(completed)<=observed<=stamp(av['freshness']['network_at'])+timedelta(seconds=30):continue
         if resale_effect(c,av,uv,at=stamp(at),claimed=stamp(dispatched),completed=stamp(completed),before=target['trade_id'])[0]:

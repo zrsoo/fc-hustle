@@ -195,6 +195,19 @@ class Acceptance(unittest.TestCase):
                 errors={json.loads(b)['error'] for b, in h.store.db.execute("SELECT body FROM c4_metrics WHERE kind='WIN_PENDING'")}
                 self.assertEqual(errors,{'ValueError:native_tick_required'})
 
+    def test_1_a_confirmed_move_is_proven_only_by_reads_after_the_move(self):
+        # The proving unassigned read is looked for only after the move's own command row
+        # (no full-history scan); without that row the move is not proven.
+        from fc_access.controller_v1.work import confirmed_move
+        h=self.make();won(h)
+        for _ in range(6):h.controller.step()
+        self.assertEqual(effects(h),[('list',1),('move',1)])
+        target=json.loads(h.store.db.execute("SELECT body FROM c4_members WHERE state='WON_ACCOUNTED'").fetchone()[0])['target']
+        self.assertIsNotNone(confirmed_move(h.store,target))
+        move=json.loads(h.store.db.execute("SELECT body FROM c4_work WHERE json_extract(body,'$.operation')='move'").fetchone()[0])
+        h.store.db.execute('DELETE FROM c4_commands WHERE id=?',(move['id'],));h.store.db.commit()
+        with self.assertRaisesRegex(ValueError,'independent_confirmed_move_effect_required'):confirmed_move(h.store,target)
+
     def test_1_bad_listing_readbacks_cannot_account_for_win_or_replay(self):
         for mode in ('price','duration','physical','trade','state','missing'):
             h=self.make();won(h);h.controller.step()
