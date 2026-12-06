@@ -54,6 +54,9 @@ function Read-Page{
   $c=$e.Current
   $type=$c.ControlType.ProgrammaticName
   if($c.IsOffscreen){
+   # A short window (live 2026-12-06: 974x252) leaves the loaded web app's
+   # navigation below its visible part; the menu is there, so the page is ready.
+   if($type -eq 'ControlType.Button' -and $c.Name -match '\sTransfers$'){$ready=$true}
    # A small window leaves the sign-in page's own NEXT / SIGN IN below its visible
    # part (live 2026-12-01). Such a button counts only when nothing allowlisted is
    # visible and no verification wording is anywhere on the page, seen or not.
