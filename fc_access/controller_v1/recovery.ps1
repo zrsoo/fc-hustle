@@ -60,12 +60,15 @@ function Read-Page{
    # A small window leaves the sign-in page's own NEXT / SIGN IN below its visible
    # part (live 2026-12-01). Such a button counts only when nothing allowlisted is
    # visible and no verification wording is anywhere on the page, seen or not.
-   if($kind -ne 'official_EA_signin'){continue}
+   # The web app's own landing page does the same to its Login (live 2026-12-06,
+   # 974x252 window), under the same conditions.
+   if($kind -notin 'official_EA_signin','official_webapp'){continue}
    if($c.Name -match $Challenge){$hiddenChallenge=$true}
    if($type -ne 'ControlType.Button'){continue}
    $normalized=($c.Name -replace "[^a-zA-Z '\s]",'' -replace '\s+',' ').Trim()
    $pattern=$null
-   foreach($a in 'NEXT','SIGN IN'){if($normalized -ieq $a -and $e.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$pattern)){$hidden+=@{action=$a;element=$e;scroll=$pattern}}}
+   $hideable=if($kind -eq 'official_webapp'){@('Login')}else{@('NEXT','SIGN IN')}
+   foreach($a in $hideable){if($normalized -ieq $a -and $e.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$pattern)){$hidden+=@{action=$a;element=$e;scroll=$pattern}}}
    continue
   }
   if($type -eq 'ControlType.Text' -and $c.Name -match $Challenge){$challenge=$true}
