@@ -19,6 +19,7 @@ public class FCForegroundNative {
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int cmd);
+ [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flag);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
@@ -28,6 +29,7 @@ public class FCForegroundNative {
 '@
   $Native=@{
    Get={ [FCForegroundNative]::GetForegroundWindow().ToInt64() }
+   Minimized={param($handle) [FCForegroundNative]::IsIconic([IntPtr]$handle)}
    Restore={param($handle) [FCForegroundNative]::ShowWindow([IntPtr]$handle,9)}
    Set={param($handle) [FCForegroundNative]::SetForegroundWindow([IntPtr]$handle)}
    Bring={param($handle) [FCForegroundNative]::BringWindowToTop([IntPtr]$handle)}
@@ -36,7 +38,11 @@ public class FCForegroundNative {
    Attach={param($source,$target,$attach) [FCForegroundNative]::AttachThreadInput($source,$target,$attach)}
   }
  }
- [void](& $Native.Restore $WindowHandle);[void](& $Native.Set $WindowHandle);& $Pause
+ # Restore only a minimized window: SW_RESTORE also un-snaps or un-maximizes a visible one back
+ # to its old normal size (live 2026-12-07: a full-width snapped Edge went back to a short
+ # window whose sign-in Login could not be clicked). The user's current size is kept.
+ $fcRestore={if(& $Native.Minimized $WindowHandle){[void](& $Native.Restore $WindowHandle)}}
+ & $fcRestore;[void](& $Native.Set $WindowHandle);& $Pause
  if((& $Native.Get) -eq $WindowHandle){return}
  $fcSourceThread=& $Native.CurrentThread
  $fcForeground=& $Native.Get
@@ -47,7 +53,7 @@ public class FCForegroundNative {
    $fcAttached=[bool](& $Native.Attach $fcSourceThread $fcTargetThread $true)
    if(!$fcAttached){throw 'Edge_foreground_control_failed'}
   }
-  [void](& $Native.Restore $WindowHandle);[void](& $Native.Bring $WindowHandle)
+  & $fcRestore;[void](& $Native.Bring $WindowHandle)
   [void](& $Native.Set $WindowHandle);& $Pause
   if((& $Native.Get) -ne $WindowHandle){throw 'Edge_foreground_control_failed'}
  } finally {
