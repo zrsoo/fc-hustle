@@ -1410,7 +1410,8 @@ class Controller:
         self.quick=False
         if any(self._needs_status(m) for m in self.journal.members()):
             self.journal.checkpoint(phase='MANAGING');return True
-        self.sleep(min(1.,self.round_hold-self.clock()));return True
+        # The hold can end while members are checked (live 2026-12-08: negative sleep).
+        self.sleep(max(0.,min(1.,self.round_hold-self.clock())));return True
 
     def _idle(self):
         """Seconds since the last request sent to EA."""

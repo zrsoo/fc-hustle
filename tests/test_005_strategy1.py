@@ -1694,6 +1694,21 @@ class Lean(Base):
         for _ in range(6): c.step()
         self.assertGreater(len(discoveries(h)), d)
 
+    def test_a_hold_ending_during_the_wait_check_does_not_sleep_negative(self):
+        # Live 2026-12-08 12:33: the hold ended between the check and the sleep, and
+        # time.sleep got a negative length (ValueError, CONTROLLER_EXCEPTION).
+        h = self.live(); c = h.controller; c.journal.checkpoint(phase='ACQUIRING')
+        ticks = iter([0.0] + [2.0]*20)  # the hold check, then every later read is past it
+        c.clock = lambda: next(ticks); c.round_hold = 1.0
+        slept = []
+        def sleep(s):
+            if s < 0: raise ValueError('sleep length must be non-negative')
+            slept.append(s)
+        c.sleep = sleep
+        c._needs_status = lambda m: False
+        self.assertTrue(c._lean_wait())
+        self.assertEqual(slept, [0.0])
+
     def test_the_full_version_does_not_wait(self):
         h = self.live(lean=False); c = h.controller
         for r in h.ea.rows: r['trade_state'] = 'closed'
