@@ -69,6 +69,56 @@ class RelistInterval(unittest.TestCase):
                                   clock=h.clock.clock, sleep=h.clock.sleep)
         self.assertEqual(self.due(h), before)
 
+    def slot(self, h):
+        h.clock.value += max(0, (self.due(h)-h.clock.now()).total_seconds())
+
+    def test_a_slot_that_reads_a_card_just_running_out_is_retried_on_the_next_pass(self):
+        h = self.make(relist_interval=300); self.expired(h); self.slot(h)
+        running_out = h.ea.inventory[1]; running_out.update(trade_state='active', expires=0); h.ea.save()
+        h.controller.work.maintenance(scan=True)
+        self.assertEqual(effects(h), [], 'nothing is relisted on an unclear read')
+        self.assertIs(h.metrics('MAINTENANCE_UNKNOWN')[-1]['retry'], True)
+        h.ea.inventory[1].update(trade_state='expired', expires=-1); h.ea.save()
+        h.clock.value += 60; h.controller.work.maintenance(scan=True)
+        self.assertEqual(effects(h), [('relist_all', 1)], 'one pass later, not one interval later')
+        self.assertEqual([r['trade_state'] for r in h.ea.inventory], ['active']*2)
+        self.assertTrue(290 <= (self.due(h)-h.clock.now()).total_seconds() <= 300, 'back to the normal interval')
+        h.clock.value += 60; h.controller.work.maintenance(scan=True)
+        self.assertEqual(effects(h), [('relist_all', 1)], 'no second relist')
+
+    def test_an_unclear_read_after_clearing_sold_cards_is_retried(self):
+        h = self.make(relist_interval=300); self.expired(h, 3)
+        h.ea.inventory[0].update(trade_state='closed', current_bid=15000); h.ea.save()
+        self.slot(h); work = h.controller.work; original = work.bulk
+        def bulk(op):  # a card starts running out right after the clear
+            done = original(op)
+            if op == 'clear_sold': h.ea.inventory[0].update(trade_state='active', expires=0); h.ea.save()
+            return done
+        work.bulk = bulk; work.maintenance(scan=True); work.bulk = original
+        self.assertEqual(effects(h), [('clear_sold', 1)])
+        self.assertIs(h.metrics('MAINTENANCE_UNKNOWN')[-1]['retry'], True)
+        h.ea.inventory[0].update(trade_state='expired', expires=-1); h.ea.save()
+        h.clock.value += 60; work.maintenance(scan=True)
+        self.assertEqual(effects(h), [('clear_sold', 1), ('relist_all', 1)])
+
+    def test_other_failures_still_wait_for_the_next_slot(self):
+        h = self.make(relist_interval=300); self.expired(h); self.slot(h)
+        work = h.controller.work; original = work.bulk
+        def refused(op): raise ValueError('service_failed')
+        work.bulk = refused; work.maintenance(scan=True); work.bulk = original
+        self.assertIs(h.metrics('MAINTENANCE_UNKNOWN')[-1]['retry'], False)
+        h.clock.value += 60; work.maintenance(scan=True)
+        self.assertEqual(effects(h), [], 'the slot is spent')
+
+    def test_an_unclear_read_after_the_relist_was_sent_does_not_reopen_the_slot(self):
+        h = self.make(relist_interval=300); self.expired(h); self.slot(h)
+        work = h.controller.work; original = work.bulk
+        def bulk(op): original(op); raise ValueError('unproven_native_bulk_semantics')
+        work.bulk = bulk; work.maintenance(scan=True); work.bulk = original
+        self.assertEqual(effects(h), [('relist_all', 1)])
+        self.assertIs(h.metrics('MAINTENANCE_UNKNOWN')[-1]['retry'], False)
+        self.assertTrue(290 <= (self.due(h)-h.clock.now()).total_seconds() <= 300)
+
     def test_default_and_bounds(self):
         self.assertEqual(ControllerConfig().relist_interval, 3660)
         for bad in (dict(relist_interval=59), dict(relist_interval=86401), dict(relist_interval=300.0)):

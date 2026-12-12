@@ -626,9 +626,12 @@ class Work:
         Sold detection uses the latest complete acquisition/resale observation;
         each relist tick also forces a new inventory. Uncertain target generations
         remain consumed, while disjoint later targets may proceed.
+        A slot whose read was unclear (a card just running out reads active with 0 s
+        left) and that relisted nothing stays due, so the next pass tries again.
         """
         if not self.s.running():return
         self.recover_bulk()
+        mark=self.s.db.execute('SELECT coalesce(max(rowid),0) FROM c4_work').fetchone()[0]
         due=self.s.db.execute('SELECT next_due FROM c4_maintenance').fetchone()[0]
         tick=self.s.now()>=stamp(due)
         if not tick and not scan and self.inventory is None:return
@@ -651,7 +654,11 @@ class Work:
                     else:self.bulk('relist_all')
         except Exception as error:
             from .controller import error_code
-            self.c.journal.metric(None,'MAINTENANCE_UNKNOWN',reason='BOUNDED_WORK_UNCONFIRMED',error=error_code(error))
+            retry=tick and str(error)=='unproven_native_bulk_semantics' and not self.s.db.execute(
+                "SELECT 1 FROM c4_work WHERE rowid>? AND json_extract(body,'$.operation')!='clear_sold'",(mark,)).fetchone()
+            if retry:
+                with self.s.lock,self.s.db:self.s.db.execute('UPDATE c4_maintenance SET next_due=?',(due,))
+            self.c.journal.metric(None,'MAINTENANCE_UNKNOWN',reason='BOUNDED_WORK_UNCONFIRMED',error=error_code(error),retry=retry)
 
     def bulk(self, op):
         before=self.pile()
