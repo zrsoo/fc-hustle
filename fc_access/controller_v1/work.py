@@ -294,6 +294,7 @@ class Work:
                 self.s.db.execute('UPDATE c4_maintenance SET next_due=?',((self.s.now()+interval).isoformat(),))
             self.s.db.execute("UPDATE c4_work SET state='UNKNOWN' WHERE state IN ('INTENT','SUBMITTED','ACKNOWLEDGED')")
         self.inventory=None
+        self.relist_retry=False  # the last pass left a relist owed (unclear read)
 
     def checkpoint(self, stage):
         """Process-fault injection boundary; no runtime work."""
@@ -635,6 +636,7 @@ class Work:
         due=self.s.db.execute('SELECT next_due FROM c4_maintenance').fetchone()[0]
         tick=self.s.now()>=stamp(due)
         if not tick and not scan and self.inventory is None:return
+        self.relist_retry=False
         try:
             if tick:
                 # Advance before any I/O; interruption cannot reset a tick budget.
@@ -656,6 +658,7 @@ class Work:
             from .controller import error_code
             retry=tick and str(error)=='unproven_native_bulk_semantics' and not self.s.db.execute(
                 "SELECT 1 FROM c4_work WHERE rowid>? AND json_extract(body,'$.operation')!='clear_sold'",(mark,)).fetchone()
+            self.relist_retry=retry
             if retry:
                 with self.s.lock,self.s.db:self.s.db.execute('UPDATE c4_maintenance SET next_due=?',(due,))
             self.c.journal.metric(None,'MAINTENANCE_UNKNOWN',reason='BOUNDED_WORK_UNCONFIRMED',error=error_code(error),retry=retry)

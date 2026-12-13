@@ -119,6 +119,30 @@ class RelistInterval(unittest.TestCase):
         self.assertIs(h.metrics('MAINTENANCE_UNKNOWN')[-1]['retry'], False)
         self.assertTrue(290 <= (self.due(h)-h.clock.now()).total_seconds() <= 300)
 
+    def hold(self, h, seconds, until=lambda: False):
+        """Run the controller through a denial hold with nothing live; seconds used."""
+        c = h.controller; start = h.clock.clock(); c.denial_hold_until = start+seconds
+        while h.clock.clock() < start+seconds and not until(): c.step()
+        return h.clock.clock()-start
+
+    def test_a_hold_retries_an_owed_relist_after_one_step_not_after_five_minutes(self):
+        h = self.make(relist_interval=300); self.expired(h); self.slot(h)
+        h.ea.inventory[1].update(trade_state='active', expires=0); h.ea.save()
+        h.controller.journal.checkpoint(phase='ACQUIRING')
+        self.hold(h, 1200, lambda: h.metrics('MAINTENANCE_UNKNOWN'))
+        self.assertIs(h.metrics('MAINTENANCE_UNKNOWN')[-1]['retry'], True); self.assertEqual(effects(h), [])
+        h.ea.inventory[1].update(trade_state='expired', expires=-1); h.ea.save()
+        took = self.hold(h, 1200, lambda: effects(h))
+        self.assertEqual(effects(h), [('relist_all', 1)]); self.assertLessEqual(took, 90)
+
+    def test_a_hold_keeps_five_minutes_between_clean_passes(self):
+        h = self.make(relist_interval=300); self.expired(h); self.slot(h)
+        h.controller.journal.checkpoint(phase='ACQUIRING')
+        self.hold(h, 1200, lambda: effects(h)); self.assertEqual(effects(h), [('relist_all', 1)])
+        n = len(h.metrics('MAINTENANCE_PASS'))
+        took = self.hold(h, 1200, lambda: len(h.metrics('MAINTENANCE_PASS')) > n+1)
+        self.assertGreaterEqual(took, 300, 'no quick pass without an owed relist')
+
     def test_default_and_bounds(self):
         self.assertEqual(ControllerConfig().relist_interval, 3660)
         for bad in (dict(relist_interval=59), dict(relist_interval=86401), dict(relist_interval=300.0)):

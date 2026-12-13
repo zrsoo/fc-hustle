@@ -1283,7 +1283,10 @@ class Controller:
         self.last_hold_handoff=None
         if self.low_credit_maintenance is None:  # 5 min into the hold; relist-only maintains at once
             self.low_credit_maintenance=self.clock()-(300 if reason=='RELIST_ONLY' else 0)
-        if self.clock()-self.low_credit_maintenance>=300:
+        # A relist left owed by an unclear read comes back after one hold step: EA
+        # shows a run-out card as active with 0 s for 14 s (median) to 106 s, and
+        # passes 5 min apart meet the next batch running out every time.
+        if self.clock()-self.low_credit_maintenance>=(30 if self.work.relist_retry else 300):
             # Whatever acquisition waits on (coins, a 461 wave, the search
             # throttle or budget), keep relisting expired listings and clearing
             # sold ones: coins come back only through sales.
