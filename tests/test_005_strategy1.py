@@ -539,6 +539,25 @@ class Interleave(Base):
         h.controller.step()
         self.assertEqual([m['step'] for m in h.metrics('INTERLEAVE')], ['MAINTENANCE', 'MAINTENANCE'])
 
+    def test_an_owed_relist_comes_back_after_30_seconds_while_auctions_are_live(self):
+        h = self.make_live(); c = h.controller
+        c.step(); c.step()                           # maintenance ran
+        c.search_hold_until = h.clock.value + 10**6  # acquisition held
+        passes = lambda: [m['step'] for m in h.metrics('INTERLEAVE')].count('MAINTENANCE')
+        c.work.relist_retry = True
+        c.step(); self.assertEqual(passes(), 1, 'not at once')
+        h.clock.value += 31
+        for r in h.ea.rows: r['expires'] = 300
+        c.step(); self.assertEqual(passes(), 2)
+
+    def test_an_owed_relist_still_waits_while_an_auction_is_about_to_end(self):
+        h = self.make_live(); c = h.controller
+        c.step(); c.step(); c.search_hold_until = h.clock.value + 10**6
+        c.work.relist_retry = True; h.clock.value += 31
+        for r in h.ea.rows: r['expires'] = 50        # inside the 60 s maintenance window
+        c.step()
+        self.assertEqual([m['step'] for m in h.metrics('INTERLEAVE')].count('MAINTENANCE'), 1)
+
     def test_flag_off_never_acquires_while_auctions_are_live(self):
         h = self.make(3)
         h.controller._acquire(); add_rows(h, 80, 2)
@@ -1425,6 +1444,13 @@ class OverlapYields(Overlap):
         h = self.live(); c = h.controller; c.last_maintenance = h.clock.clock()
         h.clock.value += c.config.maintenance_interval+599; self.assertFalse(c._quick_yields())
         h.clock.value += 2; self.assertTrue(c._quick_yields())
+
+    def test_an_owed_relist_stops_short_rounds_until_its_pass(self):
+        h = self.live(); c = h.controller; c.last_maintenance = h.clock.clock(); c.quick_hold = 0.
+        c.work.relist_retry = True
+        h.clock.value += 29; self.assertFalse(c._quick_yields())
+        h.clock.value += 2; self.assertTrue(c._quick_yields())
+        c.work.relist_retry = False; self.assertFalse(c._quick_yields(), 'nothing owed: short rounds go on')
 
 
 class BidThrottle(Base):

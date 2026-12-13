@@ -64,6 +64,9 @@ LEAN_HEARTBEAT = 60.
 LEAN_EMPTY_WAIT = 30.
 QUICK_YIELD_WIN = 300.
 QUICK_YIELD_LATE = 600.
+# Seconds between maintenance passes while a relist is owed (an unclear read, or cards
+# going one by one after EA refused relist all), holding or with live auctions alike.
+OWED_RELIST_RETRY = 30
 QUICK_IDLE = 45.
 REFUSED_SECONDS = 120.
 QUICK_LATE = 14.
@@ -1139,6 +1142,7 @@ class Controller:
         waiting=any(m['state']=='PENDING_WIN' and not self._needs_status(m) for m in self.journal.members())
         self.win_since=(self.win_since or now) if waiting else None
         if now<self.quick_hold or self.win_since is not None and now-self.win_since>=QUICK_YIELD_WIN:return True
+        if self.work.relist_retry and self._maintenance_due():return True
         return self.last_maintenance is not None and now-self.last_maintenance>=self.config.maintenance_interval+QUICK_YIELD_LATE
 
     def _idle_for_monitor(self):
@@ -1175,7 +1179,10 @@ class Controller:
 
     def _maintenance_due(self):
         if any(m['state']=='PENDING_WIN' and not self._needs_status(m) for m in self.journal.members()):return True
-        return self.last_maintenance is None or self.clock()-self.last_maintenance>=self.config.maintenance_interval
+        # Live 2026-12-13 19:04: EA refused relist all, and with a bid live the single listings
+        # waited the whole interval although nothing needed an answer (off the market 15 min).
+        interval=min(OWED_RELIST_RETRY,self.config.maintenance_interval) if self.work.relist_retry else self.config.maintenance_interval
+        return self.last_maintenance is None or self.clock()-self.last_maintenance>=interval
 
     def _acquisition_blocked(self):
         """Interleave hand-off check: the acquisition hold that would apply now, or None."""
@@ -1286,7 +1293,7 @@ class Controller:
         # A relist left owed by an unclear read comes back after one hold step: EA
         # shows a run-out card as active with 0 s for 14 s (median) to 106 s, and
         # passes 5 min apart meet the next batch running out every time.
-        if self.clock()-self.low_credit_maintenance>=(30 if self.work.relist_retry else 300):
+        if self.clock()-self.low_credit_maintenance>=(OWED_RELIST_RETRY if self.work.relist_retry else 300):
             # Whatever acquisition waits on (coins, a 461 wave, the search
             # throttle or budget), keep relisting expired listings and clearing
             # sold ones: coins come back only through sales.

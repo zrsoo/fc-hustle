@@ -20,11 +20,11 @@ LIMIT = work_module.RELIST_CARDS_PER_PASS
 
 
 class Fallback(unittest.TestCase):
-    def make(self, expired=3):
+    def make(self, expired=3, live=0, **values):
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
-        h = harness(tmp.name, 0); self.addCleanup(h.ea.world.close); self.addCleanup(h.close)
+        h = harness(tmp.name, live); self.addCleanup(h.ea.world.close); self.addCleanup(h.close)
         h.ea.inventory = [self.card(n+100) for n in range(expired)]; h.ea.save()
-        h.controller.config = replace(h.controller.config, relist_interval=300)
+        h.controller.config = replace(h.controller.config, relist_interval=300, **values)
         self.sent = []; self.answers = {}
         original = h.ea.shared
         def shared(c, at):
@@ -158,6 +158,18 @@ class Fallback(unittest.TestCase):
         until(lambda: 'relist_all' in self.sent)
         self.assertLessEqual(until(lambda: self.sent.count('list') == 3), 120)
         self.assertEqual(self.sent.count('relist_all'), 1)
+
+    def test_single_listings_go_out_while_a_bid_is_live(self):
+        h = self.make(live=1, interleave=True); self.answers['relist_all'] = [429]
+        for r in h.ea.rows: r['expires'] = 290
+        h.ea.save(); c = h.controller; c._acquire()
+        self.assertEqual([m['state'] for m in c.journal.members()], ['ACTIVE'])
+        self.slot(h); c.search_hold_until = h.clock.clock()+10**6; end = h.clock.clock()+290
+        while self.sent.count('list') < 3 and h.clock.clock() < end: c.step()
+        self.assertEqual(self.sent, ['relist_all']+['list']*3, 'all listed before the auction ended')
+        self.assertEqual(self.states(h), ['active']*3)
+        self.assertLess(h.clock.clock(), end-60)
+        self.assertEqual([m['state'] for m in c.journal.members()], ['ACTIVE'], 'the bid is still tracked')
 
 
 class Health(unittest.TestCase):
