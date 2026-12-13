@@ -14,6 +14,7 @@ from fc_access.production_v1.bulk import parameters, classify, assess_effect as 
 from fc_access.production_v1.resale import assess_effect as resale_effect
 from fc_access.production_v1.prices import CardKey
 from . import weekly
+from .semantic import search_refused
 
 # Price-helper answers count only for 30 s (parse_helpers max_age), so only the newest
 # commands can hold one; the runtime sends about one command every 2 s. Scanning the
@@ -101,6 +102,11 @@ def confirmed_move(store, target):
 
 # Card-by-card relisting is bounded per maintenance pass (about 5 requests each).
 RELIST_CARDS_PER_PASS=10
+# A read this long after a relist completed can prove that it had no effect.
+NO_EFFECT_SECONDS=60
+# One card takes about 20 s (26 s at most, live 2026-11-22): none is started when a
+# live auction ends sooner than this; the rest of the cards follow in the next pass.
+RELIST_CARD_WINDOW=45
 
 
 def refused(v):
@@ -127,6 +133,18 @@ def refused_locally(v):
                 r.get('network') == [] and v['freshness'].get('request_count') == 0 and
                 (v.get('timing') or {}).get('ea_rtt_ms') == 0)
     except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def throttled(v):
+    """EA answered a write with throttle statuses only (429, 426, 5xx). It says nothing
+    about the effect: the cards go again only after a later read proves there was none."""
+    try:
+        r = v['result']
+        network = r['network']
+        return (r['success'] is False and isinstance(network, list) and bool(network) and
+                all(type(n) is dict and search_refused((n.get('status'),)) for n in network))
+    except (KeyError, TypeError):
         return False
 
 
@@ -213,6 +231,12 @@ def book_of(store, item_id, paid):
     return row[0]
 
 
+def expired_cards(v):
+    """(item, trade) of every expired listing without a bid in a transfer-list read."""
+    return [(r['item']['item_id'],r['trade_id']) for r in v['result']['auctions']
+            if r['trade_state']=='expired' and r['current_bid']==0]
+
+
 def relisted_card(before,p):
     """The one expired listing a card relist targets, or None."""
     rows=[r for r in before['result']['auctions'] if r['item']['item_id']==p['item_id']]
@@ -294,7 +318,10 @@ class Work:
                 self.s.db.execute('UPDATE c4_maintenance SET next_due=?',((self.s.now()+interval).isoformat(),))
             self.s.db.execute("UPDATE c4_work SET state='UNKNOWN' WHERE state IN ('INTENT','SUBMITTED','ACKNOWLEDGED')")
         self.inventory=None
-        self.relist_retry=False  # the last pass left a relist owed (unclear read)
+        self.relist_retry=False  # the last pass left a relist owed (unclear read or fallback)
+        # The relist all EA refused: its command and its cards, which go one by one.
+        # In memory only: after a restart the first try is relist all again.
+        self.fallback=None
 
     def checkpoint(self, stage):
         """Process-fault injection boundary; no runtime work."""
@@ -386,7 +413,7 @@ class Work:
         for cid,body,prior,completed in self.s.db.execute("""SELECT id,body,before_read,completed_at FROM c4_work
             WHERE state!='CONFIRMED' AND dispatched_at IS NOT NULL
             AND json_extract(body,'$.operation') IN ('relist_all','list') ORDER BY rowid""").fetchall():
-            if not completed or at<stamp(completed)+timedelta(seconds=60):continue
+            if not completed or at<stamp(completed)+timedelta(seconds=NO_EFFECT_SECONDS):continue
             c=json.loads(body);old={r['item']['item_id']:r for r in json.loads(prior)['result']['auctions']}
             if c['operation']=='list':
                 # Only a card relist (an expired listing), never a won card's listing.
@@ -399,14 +426,57 @@ class Work:
                                  reason='RELIST_NO_EFFECT'):released+=1
         return released
 
-    def relist_cards(self,before):
-        """Card by card (config.card_relist): each expired listing is listed again
-        on its own at its buy-now price, bounded per pass. A card whose earlier
-        relist is still unresolved waits; one that cannot be listed is skipped."""
+    def relist(self,before):
+        """Relist all first; the cards of a relist all EA refused go one by one (user
+        2026-12-13), once a read proves the refused one had no effect. Every later slot
+        starts with relist all again. True when confirmed or handled card by card."""
+        if self.c.config.card_relist:self.relist_cards(before);return True
+        f=self.fallback
+        if f:
+            self.release_no_effect(before)
+            row=self.s.db.execute('SELECT state,completed_at FROM c4_work WHERE id=?',(f['id'],)).fetchone()
+            if row is None:
+                # A card tried once leaves the set, listed or not; the rest of the set
+                # follows in the next pass. Cards expired since then wait for relist all.
+                self.relist_cards(before,f['cards'])
+                if any(k in f['cards'] for k in expired_cards(before)):self.owe_relist()
+                else:self.fallback=None
+                return True
+            if row[0]!='CONFIRMED' and stamp(before['freshness']['network_at'])<stamp(row[1])+timedelta(seconds=NO_EFFECT_SECONDS):
+                self.owe_relist();return False
+            self.fallback=None  # it took effect after all, or cannot be proven: as before
+        if self.bulk('relist_all'):return True
+        row=self.s.db.execute("""SELECT w.id,w.before_read,c.result FROM c4_work w JOIN c4_commands c ON c.id=w.id
+            WHERE w.state!='CONFIRMED' AND w.dispatched_at IS NOT NULL AND w.completed_at IS NOT NULL
+            AND json_extract(w.body,'$.operation')='relist_all' ORDER BY w.rowid DESC LIMIT 1""").fetchone()
+        cards=set(expired_cards(json.loads(row[1]))) if row and row[2] and throttled(json.loads(row[2])) else set()
+        if cards & set(expired_cards(before)):
+            self.fallback=dict(id=row[0],cards=cards);self.owe_relist()
+            self.c.journal.metric(None,'RELIST_FALLBACK',command_id=row[0],cards=len(cards),
+                                  status=json.loads(row[2])['result'].get('status'))
+        return False
+
+    def owe_relist(self):
+        """The slot stays due, also while holding (the next pass comes in 30 s)."""
+        self.relist_retry=True
+        with self.s.lock,self.s.db:self.s.db.execute('UPDATE c4_maintenance SET next_due=?',(self.s.now().isoformat(),))
+
+    def relist_cards(self,before,only=None):
+        """Card by card (config.card_relist, or the cards ``only`` of a refused relist
+        all): each expired listing is listed again on its own at its buy-now price,
+        bounded per pass. A card whose earlier relist is still unresolved waits; one
+        that cannot be listed is skipped. With ``only``, a tried card leaves the set,
+        and an unconfirmed listing empties it (the next slot starts with relist all
+        again): never a burst of refused writes."""
         self.release_no_effect(before)
         listed=0
         for r in [x for x in before['result']['auctions'] if x['trade_state']=='expired' and x['current_bid']==0]:
             if listed>=RELIST_CARDS_PER_PASS:break
+            if only is not None:
+                if (r['item']['item_id'],r['trade_id']) not in only:continue
+                soonest=self.c._soonest_end()
+                if soonest is not None and soonest<RELIST_CARD_WINDOW:break
+                only.discard((r['item']['item_id'],r['trade_id']))
             t=dict(trade_id=r['trade_id'],item_id=r['item']['item_id'],definition_id=r['item']['definition_id'])
             pending=self.s.db.execute("""SELECT 1 FROM c4_work WHERE json_extract(body,'$.operation')='list'
                 AND json_extract(body,'$.params.trade_id')=? AND json_extract(body,'$.params.item_id')=?""",
@@ -431,6 +501,7 @@ class Work:
             listed+=1
             self.c.journal.metric(None,'RELIST_CARD',target=t,buy_now_price=r['buy_now_price'],
                                   state=self.state(cid))
+            if only is not None and self.state(cid)!='CONFIRMED':only.clear();break
         return listed
 
     def released(self,cid,response=None):
@@ -646,14 +717,13 @@ class Work:
             groups=classify(before)
             op='clear_sold' if groups['sold'] else 'relist_all' if tick and groups['expired'] else None
             if not op:return
-            if op=='relist_all' and self.c.config.card_relist:
-                self.relist_cards(before);return
+            if op=='relist_all':
+                self.relist(before);return
             confirmed=self.bulk(op)
             if tick and op=='clear_sold' and confirmed:
                 after=self.pile();remaining=classify(after)
                 if not remaining['sold'] and remaining['expired']:
-                    if self.c.config.card_relist:self.relist_cards(after)
-                    else:self.bulk('relist_all')
+                    self.relist(after)
         except Exception as error:
             from .controller import error_code
             retry=tick and str(error)=='unproven_native_bulk_semantics' and not self.s.db.execute(

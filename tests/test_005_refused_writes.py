@@ -107,18 +107,20 @@ class RefusedWrites(unittest.TestCase):
         h.clock.value += seconds; h.ea.save()
         with h.store.db: h.store.db.execute('UPDATE c4_maintenance SET next_due=?', ('2000-01-01T00:00:00+00:00',))
 
-    def test_a_relist_without_effect_is_released_and_the_cards_relisted(self):
+    def test_a_relist_without_effect_is_released_and_the_cards_listed_one_by_one(self):
         # Live 2026-11-22: EA answered a relist with HTTP 426; the cards stayed
         # expired under their old trade ids and every later relist was refused
         # as a consumed generation.
         h = self.make(); self.inventory(h, sold=0, expired=3)
+        for r in h.ea.inventory: r['item']['last_sale_price'] = 9000
+        h.ea.save()
         self.refuse(h, (426,))
         self.due(h); h.controller.work.maintenance()
         self.assertEqual(self.work(h), [('relist_all', 'UNKNOWN')])
         self.due(h); h.controller.work.maintenance()
         self.assertEqual([op for op, _ in self.work(h, 'c4_work_rejected')], ['relist_all'])
         self.assertEqual(h.metrics('WRITE_NO_EFFECT')[-1]['reason'], 'RELIST_NO_EFFECT')
-        self.assertEqual(self.work(h), [('relist_all', 'CONFIRMED')])
+        self.assertEqual(self.work(h), [('list', 'CONFIRMED')]*3)
         self.assertEqual([r['trade_state'] for r in h.ea.inventory], ['active']*3)
 
     def test_a_relist_is_kept_while_a_read_cannot_prove_it_had_no_effect(self):

@@ -122,6 +122,9 @@ class SemanticHealth:
         # Bids refused the same way (live 2026-12-01 19:30: 521, 512, 426, 429 in a row while
         # reads worked). The controller pauses bidding and tries one again after a pause.
         self.bid_throttles = self.round_throttles = 0
+        # Relist alls refused the same way (live 2026-11-22 and 2026-12-13, for hours). The
+        # cards then go one by one; those single listings still count as write failures.
+        self.relist_throttles = 0
         self.credit_rejections = 0
         self.reason = None
 
@@ -154,6 +157,8 @@ class SemanticHealth:
                 self.credit_rejections += 1
             elif message['operation'] == 'bid' and not success and search_refused(message['wire_statuses']):
                 self.bid_throttles += 1; self.round_throttles += 1
+            elif message['operation'] == 'relist_all' and not success and search_refused(message['wire_statuses']):
+                self.relist_throttles += 1
             elif message['receipt_verdict'] != 'REJECTED' and message.get('market_race') is not True:
                 # An ordinary proven rejection is an account outcome. Other
                 # failed writes remain unknown; no effect or refund is inferred.
@@ -239,4 +244,4 @@ class SemanticHealth:
                     helper_failures=self.helper_failures,
                     diagnostic_failures=self.diagnostic_failures,
                     unconfirmed_attempts=self.unconfirmed_attempts, confirmed=self.confirmed, batches=self.batches,
-                    search_throttles=self.search_throttles, bid_throttles=self.bid_throttles, credit_rejections=self.credit_rejections)
+                    search_throttles=self.search_throttles, bid_throttles=self.bid_throttles, relist_throttles=self.relist_throttles, credit_rejections=self.credit_rejections)
