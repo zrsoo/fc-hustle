@@ -387,15 +387,26 @@ class Work:
         a later pass may attempt the action again (live 2026-11-21: a won card's
         move was withdrawn and the card sat in Transfer Targets for hours)."""
         s=self.s
-        row=s.db.execute('SELECT dispatched_at,state FROM c4_work WHERE id=?',(cid,)).fetchone()
+        row=s.db.execute('SELECT dispatched_at,state,completed_at FROM c4_work WHERE id=?',(cid,)).fetchone()
         # Only settled work: dispatch marks its intent UNKNOWN after the executor returns.
         if not row or row[0] is not None or row[1]!='UNKNOWN':return False
         if s.db.execute('SELECT 1 FROM c4_tombstones WHERE command_id=?',(cid,)).fetchone():return False
         if s.db.execute("SELECT 1 FROM c4_events WHERE id=? AND kind='CLAIMED'",(cid,)).fetchone():return False
-        # Only the explicit withdrawal; intent-only work (e.g. a crash before the
-        # queue) stays consumed, as the process acceptance requires.
         command=s.db.execute('SELECT state FROM c4_commands WHERE id=?',(cid,)).fetchone()
-        if not command or command[0]!='UNKNOWN':return False
+        if command is None:
+            # Never queued (live 2026-12-15: the local service refused a won card's move
+            # before inserting it, 0 EA requests, and the card sat in Transfer Targets):
+            # the executor returned (completed_at), no command row or event exists for the
+            # page to claim, and a late enqueue or claim needs this work in INTENT, which it
+            # never is again. Intent-only work without a reply (a crash before the queue)
+            # stays consumed, as the process acceptance requires.
+            if row[2] is None:return False
+            # The queue writes its INTENT event with the row; UNCERTAIN alone is the
+            # executor's no-op mark on a command that was never inserted.
+            if s.db.execute("SELECT 1 FROM c4_events WHERE id=? AND kind!='UNCERTAIN'",(cid,)).fetchone():return False
+            return self._archive(cid,dict(reason='NOT_ENQUEUED'),'WRITE_UNSENT',reason='NOT_ENQUEUED')
+        # Queued: only the explicit withdrawal.
+        if command[0]!='UNKNOWN':return False
         if not s.db.execute("SELECT 1 FROM c4_events WHERE id=? AND kind='ADMISSION_WITHDRAWN'",(cid,)).fetchone():return False
         return self._archive(cid,dict(reason='ADMISSION_WITHDRAWN'),'WRITE_UNSENT',reason='ADMISSION_WITHDRAWN')
 

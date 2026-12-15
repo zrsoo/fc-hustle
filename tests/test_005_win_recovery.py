@@ -82,6 +82,44 @@ class WinRecovery(unittest.TestCase):
                     for _ in range(4):h.controller.step()
                 self.assertEqual(effects(h),[('list',1),('move',1)],'moved and listed on a later pass, once each')
 
+    def test_a_move_the_service_refused_before_queueing_is_released_and_attempted_again(self):
+        # Live 2026-12-15: the local service answered a won card's move with a rejection
+        # before inserting it (no command row, 0 EA requests); the intent stayed UNKNOWN,
+        # counted as consumed, and the card sat in Transfer Targets.
+        path=self.directory();h=self.make(path);won(h)
+        real=h.store.enqueue;refused=[]
+        def refuse_first_move(c,peer):
+            if c['operation']=='move' and not refused:
+                refused.append(c['id']);raise ValueError('local_rejected')
+            return real(c,peer)
+        with patch.object(h.store,'enqueue',side_effect=refuse_first_move):
+            h.controller.step();h.controller.step()  # MANAGING -> MAINTENANCE (move refused)
+            self.assertEqual(len(refused),1)
+            self.assertIsNone(h.store.db.execute('SELECT 1 FROM c4_commands WHERE id=?',(refused[0],)).fetchone())
+            self.assertEqual(h.store.db.execute('SELECT id FROM c4_work_rejected').fetchall(),[(refused[0],)])
+            self.assertEqual(h.metrics('WRITE_UNSENT')[-1]['reason'],'NOT_ENQUEUED')
+            for _ in range(4):h.controller.step()
+        self.assertEqual(effects(h),[('list',1),('move',1)],'moved and listed on a later pass, once each')
+
+    def test_a_reply_less_or_queued_never_claimed_intent_is_not_released_as_never_queued(self):
+        path=self.directory();h=self.make(path);won(h)
+        cid='a'*32
+        body=json.dumps(dict(operation='move',params=dict(item_id='item:'+'1'*24)))
+        with h.store.db:
+            h.store.db.execute("INSERT INTO c4_work(id,action,body,before_read,state,at) VALUES(?,?,?,?,'UNKNOWN','2030-01-01T00:00:00+00:00')",(cid,'k1',body,'{}'))
+        self.assertFalse(h.controller.work.release_unsent(cid),'no reply: a crash before the queue stays consumed')
+        with h.store.db:
+            h.store.db.execute("UPDATE c4_work SET completed_at='2030-01-01T00:00:01+00:00' WHERE id=?",(cid,))
+            h.store.event(cid,'INTENT',{})
+        self.assertFalse(h.controller.work.release_unsent(cid),'an event for the command means it reached the queue')
+        with h.store.db:
+            h.store.db.execute('DELETE FROM c4_events WHERE id=?',(cid,))
+            h.store.db.execute("INSERT INTO c4_commands VALUES(?,?,'WAITING',NULL)",(cid,body))
+        self.assertFalse(h.controller.work.release_unsent(cid),'a queued command may still be claimed')
+        with h.store.db:h.store.db.execute("UPDATE c4_commands SET state='UNKNOWN' WHERE id=?",(cid,))
+        self.assertFalse(h.controller.work.release_unsent(cid),'queued and unknown without a withdrawal stays consumed')
+        self.assertEqual(h.store.db.execute('SELECT count(*) FROM c4_work_rejected').fetchone()[0],0)
+
     def test_a_possibly_sent_or_claimed_write_is_never_released_as_unsent(self):
         path=self.directory();h=self.make(path);self.claimed(h)
         cid=h.store.db.execute('SELECT id FROM c4_work').fetchone()[0]
