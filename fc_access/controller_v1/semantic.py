@@ -26,6 +26,13 @@ class SemanticLimits:
     # out in-process (escalating acquisition pause); only a denial lasting far
     # beyond any observed wave stops the runtime.
     denial_window: float = 7200
+    # The window measures a run of denied bids, not wall time: a denial more
+    # than denial_gap seconds after the previous one starts a new run, and a run
+    # whose latest denial is that old is not persistent. Without it a pause in
+    # bidding kept the clock running (live 2026-12-17 11:49: the last bid before
+    # the no-bid SAVING phase was denied at 23:49, and the runtime stopped
+    # PERSISTENT_BID_DENIAL 12 h later with no bid placed since).
+    denial_gap: float = 3600
 
 
 def native_summary(command, response=None):
@@ -100,6 +107,7 @@ class SemanticHealth:
         self.tolerate_denials = tolerate_denials
         self.denied_bids = 0
         self.denial_since = None
+        self.last_denial = None
         self.started = clock()
         self.last_native_success = None
         self.read_failures = self.write_failures = self.auth_failures = 0
@@ -170,7 +178,11 @@ class SemanticHealth:
                 self.denial_streak = self.denial_streak+1 if denied else 0
                 if denied:
                     self.denied_bids += 1
-                    if self.denial_since is None: self.denial_since = self.clock()
+                    now = self.clock()
+                    if (self.denial_since is None or self.last_denial is None or
+                            not 0 <= now-self.last_denial <= self.limits.denial_gap):
+                        self.denial_since = now
+                    self.last_denial = now
                     if self.tolerate_denials:
                         # Not a write failure in this mode; undo its streak count.
                         self.write_streaks[op] -= 1
@@ -215,7 +227,8 @@ class SemanticHealth:
             (self.unconfirmed_attempts, self.limits.unconfirmed_attempts, 'PERSISTENT_UNCONFIRMED_ACQUISITION')):
             if observed >= threshold:
                 self.reason = reason; return reason
-        if (self.tolerate_denials and self.denial_since is not None and
+        if (self.tolerate_denials and self.denial_since is not None and self.last_denial is not None and
+                0 <= self.clock()-self.last_denial <= self.limits.denial_gap and
                 not 0 <= self.clock()-self.denial_since < self.limits.denial_window):
             self.reason = 'PERSISTENT_BID_DENIAL'; return self.reason
         age = self.clock() - (self.last_native_success if self.last_native_success is not None else self.started)

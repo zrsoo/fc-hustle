@@ -37,6 +37,12 @@ DENIAL=dict(operation='bid',success=False,status=403,wire=[461],verdict='UNCONFI
 ACCEPTED=dict(operation='bid',success=True,verdict='ACCEPTED')
 
 
+def wait(s,tick,seconds):
+    """Let time pass with successful reads every 30 s, as the runtime keeps reading."""
+    end=tick[0]+seconds
+    while tick[0]<end:tick[0]=min(end,tick[0]+30);s.observe(result())
+
+
 def denial_receipt(**overrides):
     v=dict(success=False,status=403,network=[dict(status=461)],receipt=dict(verdict='UNCONFIRMED',native_error_code=461,
            native_item_count=0,wire_identity_matches=True,wire_amount_matches=True))
@@ -80,10 +86,34 @@ class TolerantSemantics(unittest.TestCase):
         for _ in range(20):s.observe(result(**DENIAL));s.observe(result());tick[0]+=10
         self.assertIsNone(s.check());self.assertEqual((s.denied_bids,s.write_failures),(20,0))
         s.observe(result(**ACCEPTED));self.assertIsNone(s.denial_since,'an accepted bid resets the window')
-        s.observe(result(**DENIAL));tick[0]+=SemanticLimits().denial_window-1;s.observe(result())
+        window=SemanticLimits().denial_window;start=tick[0]
+        while tick[0]-start<window-150:s.observe(result(**DENIAL));wait(s,tick,150)
+        tick[0]=start+window-1;s.observe(result());s.observe(result(**DENIAL))
         self.assertIsNone(s.check())
         tick[0]+=1;self.assertEqual(s.check(),'PERSISTENT_BID_DENIAL')
         self.assertEqual(s.snapshot()['reason'],'PERSISTENT_BID_DENIAL')
+
+    def test_a_pause_in_bidding_does_not_count_as_denial(self):
+        # Live 2026-12-17: the last bid before the no-bid SAVING phase was denied;
+        # 12 h later the runtime stopped PERSISTENT_BID_DENIAL with no bid since.
+        limits=SemanticLimits(denial_window=43200.);tick=[0.]
+        s=SemanticHealth(limits,clock=lambda:tick[0],tolerate_denials=True);s.observe(result())
+        for _ in range(5):s.observe(result(**DENIAL));wait(s,tick,150)
+        wait(s,tick,limits.denial_window)
+        self.assertIsNone(s.check(),'no bid during the pause, so no denial run')
+        s.observe(result(**DENIAL))
+        self.assertIsNone(s.check(),'a denial after the pause starts a new run')
+        self.assertEqual(s.denial_since,tick[0])
+        self.assertEqual(s.denied_bids,6)
+
+    def test_a_denial_within_the_gap_continues_the_run(self):
+        limits=SemanticLimits(denial_window=1000.,denial_gap=300.);tick=[0.]
+        s=SemanticHealth(limits,clock=lambda:tick[0],tolerate_denials=True);s.observe(result())
+        s.observe(result(**DENIAL));wait(s,tick,300);s.observe(result(**DENIAL))
+        self.assertEqual(s.denial_since,0.,'exactly the gap still continues the run')
+        wait(s,tick,301);s.observe(result(**DENIAL))
+        self.assertEqual(s.denial_since,601.,'a longer gap starts a new run')
+        self.assertIsNone(s.check())
 
     def test_default_mode_and_other_write_faults_are_unchanged(self):
         s=SemanticHealth(clock=lambda:0);s.observe(result())
