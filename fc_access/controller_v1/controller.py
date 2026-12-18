@@ -16,6 +16,7 @@ import math
 import json
 import re
 import secrets
+import statistics
 import time
 import zlib
 
@@ -78,6 +79,15 @@ MONITOR_SLICE = 8.
 # ...and answers a rival only inside this many seconds of the end: a bid there puts
 # the clock back to ~30 s, while an earlier one only raises the price.
 STEP_UP_REBID_LEFT = 45.
+# A card whose low reads at least LOW_HISTORY_RATIO times the median of its own recorded
+# search lows (over LOW_HISTORY_SPAN, leaving out the last LOW_HISTORY_GAP) is not bid on:
+# that low is a search artefact, not the market (live 2026-12-16 07:50: bronze keeper
+# 50412366 read 2,200 on a page of 3-5 listings against a 200 median over 39 searches;
+# won at 1,800, worth ~200). Needs LOW_HISTORY_MIN recorded lows; with fewer, no check.
+LOW_HISTORY_RATIO = 1.5
+LOW_HISTORY_SPAN = 2*86400.
+LOW_HISTORY_GAP = 1800.
+LOW_HISTORY_MIN = 4
 
 
 def error_code(error):
@@ -375,6 +385,7 @@ class Controller:
                 if version not in quotes:
                     quotes[version]=self.pricing.quote(row,rules,X=self.config.margin)
                     if self.config.walk_low:self._walk_low(bid,version,quotes[version])
+            history={}
             for row,minimum,rules in prepared:
                 t=identity(row);quote=quotes.get(t['definition_id'])
                 if quote is None or not quote.completed:continue
@@ -389,6 +400,12 @@ class Controller:
                         try:cap=affordable_cap(rules,resale,self.config.margin)
                         except (ValueError,TimeoutError):continue
                         if cap is None or minimum>cap:continue
+                key=(t['definition_id'],resale)
+                if key not in history:
+                    history[key]=self._low_above_history(*key)
+                    if history[key] is not None:
+                        j.metric(bid,'LOW_ABOVE_HISTORY',definition_id=key[0],low=resale,median=history[key])
+                if history[key] is not None:continue
                 if self.config.step_up:
                     arm=step_up_arm(t['trade_id'],self.config.step_up)
                     # Rounded down to a 50-coin value first: those ticks are stored.
@@ -913,6 +930,17 @@ class Controller:
             except Exception:pass
 
     # -- market data ------------------------------------------------------
+    def _low_above_history(self, definition_id, low):
+        """The median of this card's recorded search lows when ``low`` is at least
+        LOW_HISTORY_RATIO times it (do not bid), else None."""
+        if self.market_data is None or not low:return None
+        now=self.now().timestamp()
+        try:lows=self.market_data.lows(definition_id,now-LOW_HISTORY_SPAN,now-LOW_HISTORY_GAP)
+        except Exception:return None
+        if len(lows)<LOW_HISTORY_MIN:return None
+        median=statistics.median(lows)
+        return median if low>=LOW_HISTORY_RATIO*median else None
+
     def _pricing_fetch(self, cid, query):
         v=self.native.search(cid,query)
         if self.market_data is not None:self._record_search(query.definition_id,v,'quote')

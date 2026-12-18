@@ -55,6 +55,13 @@ class MarketData:
             with self.db:
                 self.db.executemany('INSERT INTO listings_v1 VALUES(?,?,?,?,?,?,?,?,?)', keep)
 
+    def lows(self, definition_id, since, until, sources=('quote',)):
+        """The card's recorded search lows with since <= at < until."""
+        q = ','.join('?'*len(sources))
+        return [p for (p,) in self.db.execute(
+            f'SELECT min_price FROM samples_v1 WHERE definition_id=? AND at>=? AND at<? '
+            f'AND min_price IS NOT NULL AND source IN ({q})', (definition_id, since, until, *sources))]
+
     def last_at(self, definition_id, sources):
         q = ','.join('?'*len(sources))
         row = self.db.execute(f'SELECT max(at) FROM samples_v1 WHERE definition_id=? AND source IN ({q})',
