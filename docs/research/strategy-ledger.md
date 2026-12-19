@@ -542,3 +542,5 @@ Correction: 94642be2 stalled in document refresh; the watchdog restarted it at 2
 02:16 Dec 19: relaunch after a refusal run (27 refused in a row, 01:04-02:14) in WEEKLY_BUY; be02596c -> 3a818346, healthy 02:17. Until then 13 weekly wins (59,250) from 20 accepted bids, all 00:43-01:04. Lows tonight are ~39% below Wednesday (median of 40 cards) and flat since 00:30; the 19 older flips (paid 163,250) are worth about 57,000 less than paid at last known lows.
 
 04:21 Dec 19: relaunch after 20 refusals in a row (03:30-04:20); 3a818346 -> 5b621ceb, healthy 04:22. Check of all 22 refusal runs of 50+ min since Dec 4: of 18 with a bot start inside the run, 14 had a bid accepted within 10 min of the last start (the others 23, 24, 25 and 44 min); the 4 without a start went on 4, 4, 27 and 52 min past the 50-min mark. Observational, small group without a start; keeps the 50-min relaunch rule.
+
+05:19 Dec 19: relaunch after 20 refusals in a row (04:29-05:18); 5b621ceb -> cf6aebbf, healthy 05:21. The 04:21 relaunch was followed by 3 accepted bids at 04:25-04:26 (2 wins, 10,500), then refusals again from 04:29.
