@@ -552,3 +552,6 @@ Correction: 94642be2 stalled in document refresh; the watchdog restarted it at 2
 10:15 Dec 19: 89806e3d stopped with PROGRESS_STALLED (60 s without progress in a local step). A video render of another project (clipps, ffmpeg) was using ~10 of 12 cores when measured at 10:21, and local status calls took 10-30 s. Relaunched 10:17; 64aad450 and f35495e6 stalled (NO_FRESH_NATIVE_SUCCESS), 64f1a75d healthy 10:24 with the render still running. No wins or sales 08:40-10:15: 69 rounds, all CAPACITY_FULL at 50 cards.
 
 10:40 Dec 19: card limit raised from 50 to 100 (user: "raise to 100"), CARD_LIMIT in store.py, used for entry, batch size, admission and win moves. EA reported a Transfer List capacity of 100 on this account (002-bulk-transfer-operations captures). Tests in tests/test_005_card_limit.py; older tests that encoded 50 moved to 100.
+
+15:25 Dec 19: automatic restart PERSISTENT_MISSING_DIAGNOSTICS (page freeze from 15:24, laptop in use); 66df26b8 -> ae0c0133, healthy 15:27. Not tied to the 100-card limit: over 200 Transfer List reads with 51-52 rows succeeded.
+16:27 Dec 19: relaunch after 21 refusals in a row (15:37-16:27); ae0c0133 -> fe9c1632, healthy 16:29. The 100-card limit is proven live: 51 cards at 14:40, 52 from 15:36, all listed. Weekly buying so far: 56 wins, 303,950 coins, 24 sold for +20,945.
