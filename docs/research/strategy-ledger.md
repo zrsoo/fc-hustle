@@ -555,3 +555,7 @@ Correction: 94642be2 stalled in document refresh; the watchdog restarted it at 2
 
 15:25 Dec 19: automatic restart PERSISTENT_MISSING_DIAGNOSTICS (page freeze from 15:24, laptop in use); 66df26b8 -> ae0c0133, healthy 15:27. Not tied to the 100-card limit: over 200 Transfer List reads with 51-52 rows succeeded.
 16:27 Dec 19: relaunch after 21 refusals in a row (15:37-16:27); ae0c0133 -> fe9c1632, healthy 16:29. The 100-card limit is proven live: 51 cards at 14:40, 52 from 15:36, all listed. Weekly buying so far: 56 wins, 303,950 coins, 24 sold for +20,945.
+
+18:25 Dec 19: automatic restart NO_FRESH_NATIVE_SUCCESS (page freeze); fe9c1632 -> 5edc55ca, healthy 18:27.
+19:45 Dec 19: first live LOW_ABOVE_HISTORY skip, correct: 244067 low 11,750 against a 2-day median of 6,400.
+20:16 Dec 19: relaunch after 21 refusals in a row (19:24-20:13, 51 min); 5edc55ca -> fe63e462, healthy 20:18. Weekly buying so far: 62 wins, 343,850 coins, 33 sold for +31,065.
