@@ -10,6 +10,12 @@ from .protocol import parse_response, READS, target, delivery_command, delivery_
 from fc_access.production_v1.contracts import context, fences, stamp, token, integer
 
 
+# Most cards held at once: every row on the Transfer List plus known pending wins. EA's
+# client reported room for 100 on this account (docs/research/002-bulk-transfer-operations).
+# It was 50 until 2026-12-19, when a full list stopped weekly buying (user decision).
+CARD_LIMIT = 100
+
+
 def encode(v): return json.dumps(v, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
@@ -190,7 +196,7 @@ class ControllerStore:
                 _,balance = self.observation(balance_read_id, 'balance')
             inventory = legacy_parse(inventory_response,inventory_command,now=self.now(),source=inventory_response['freshness']['source'])
             integer(threshold)
-            if not self.write_authority or balance['credits'] <= threshold or inventory_command['operation'] != 'transfer_list' or not inventory['result']['success'] or not inventory['coverage']['complete'] or inventory['context'] != self.peer['context'] or inventory['fences'] != self.peer['fences'] or len(inventory['result']['auctions']) >= 50:
+            if not self.write_authority or balance['credits'] <= threshold or inventory_command['operation'] != 'transfer_list' or not inventory['result']['success'] or not inventory['coverage']['complete'] or inventory['context'] != self.peer['context'] or inventory['fences'] != self.peer['fences'] or len(inventory['result']['auctions']) >= CARD_LIMIT:
                 raise ValueError('batch_admission_denied')
             value = dict(peer=self.peer,balance_read_id=balance_read_id,inventory_command=inventory_command,inventory=inventory)
             self.db.execute('INSERT INTO c4_batches VALUES (?,?)', (batch_id,encode(value)))
@@ -331,7 +337,7 @@ class ControllerStore:
             if (p['minimum']!=selected[0]['minimum'] or not p['minimum']<=p['amount']<=p['cap'] or
                     p['status_read_id']!=selected[0]['read_id']):
                 raise ValueError('selected_authority_mismatch')
-            if batch['known_pipeline']+len(j.selected(p['batch_id']))>50:
+            if batch['known_pipeline']+len(j.selected(p['batch_id']))>CARD_LIMIT:
                 raise ValueError('pipeline_full')
             from .watch_capacity import slots
             saved=self.db.execute('SELECT body,state,result FROM c4_commands WHERE id=?',(batch.get('watch_read_id'),)).fetchone()

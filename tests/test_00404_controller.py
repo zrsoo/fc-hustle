@@ -355,7 +355,7 @@ class Acceptance(unittest.TestCase):
             h=self.make(1)
             if mode=='low':h.ea.credits=40000
             if mode=='unknown':h.ea.inventory_complete=False
-            if mode=='full':h.ea.inventory=[auction(123,15000,n+100) for n in range(50)]
+            if mode=='full':h.ea.inventory=[auction(123,15000,n+100) for n in range(100)]
             h.controller.step();self.assertFalse(h.calls('bid'),mode)
 
     def test_6_fixture_cannot_open_production_socket_or_state_or_owner(self):

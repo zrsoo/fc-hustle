@@ -153,7 +153,7 @@ loss, conflict or observed external account change. Share that snapshot across
 the burst only while valid; invalidity skips affected bids rather than requiring
 per-candidate GETs or inventing freshness. Track known pending wins and all
 manual/sold/expired/inactive occupied cards; enforce physical and known pipeline
-<=50 without counting discarded uncertainties as a global stop. Record residual
+<=100 (CARD_LIMIT; 50 until 2026-12-19) without counting discarded uncertainties as a global stop. Record residual
 capacity uncertainty openly. This bounds known state, not unknowable EA effects.
 
 ## Implementation and proof

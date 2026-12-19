@@ -157,7 +157,7 @@ class ControllerAcceptance(unittest.TestCase):
         h.controller.step();self.assertEqual(len(h.calls('bid')),11)
 
     def test_4_physical_and_combined_capacity_include_manual_sold_expired_pending(self):
-        for physical,pending,expected in [(50,0,0),(49,0,1),(47,2,1),(40,10,0)]:
+        for physical,pending,expected in [(100,0,0),(99,0,1),(97,2,1),(90,10,0)]:
             h=self.harness(10)
             h.ea.inventory=[auction(123,n=2000+i) for i in range(physical)]
             for i,r in enumerate(h.ea.inventory):
@@ -168,7 +168,7 @@ class ControllerAcceptance(unittest.TestCase):
         h=self.harness(3);h.ea.inventory_complete=False;h.controller.step();self.assertFalse(h.calls('bid'))
         h=self.harness(3);h.ea.watched_fail=True;h.controller.step();self.assertFalse(h.calls('bid'))
         # No double count for the same physical card in watched and Transfer List.
-        h=self.harness(3);h.ea.inventory=[auction(123,n=2000+i) for i in range(49)]
+        h=self.harness(3);h.ea.inventory=[auction(123,n=2000+i) for i in range(99)]
         h.ea.manual=[deepcopy(h.ea.inventory[0])];h.ea.manual[0]['bid_state']='highest'
         h.controller.step();self.assertEqual(len(h.calls('bid')),1)
 

@@ -26,6 +26,7 @@ from fc_access.production_v1.pricing import PricingService, affordable_cap
 from .config import ControllerConfig
 from .executor import SerializedExecutor
 from .journal import BatchJournal
+from .store import CARD_LIMIT
 from .collector import below
 from . import weekly
 from .semantic import search_refused
@@ -448,7 +449,7 @@ class Controller:
             inv_at=inventory['freshness']['network_at']
             j.update_batch(bid,inventory_at=inv_at,inventory_read_id=inventory['command_id'],
                 physical_count=len(physical),known_pipeline=known,known_pending_items=sorted(pending-physical))
-            if len(physical)>=50 or known>=50 or watch_slots==0:
+            if len(physical)>=CARD_LIMIT or known>=CARD_LIMIT or watch_slots==0:
                 j.update_batch(bid,state='CAPACITY_FULL');return
             self.store.admit_batch(bid,balance_read_id=balance_id,inventory_command=ic,
                                    inventory_response=inventory,threshold=self.config.entry_threshold)
@@ -475,7 +476,7 @@ class Controller:
                 # In a block one real candidate is enough to see whether EA accepts again.
                 probe=1 if self.config.modes and self.denial_wave else 99
                 if quick:probe=min(probe,QUICK_BIDS)
-                if len(selected)>=min(STEP_UP_SELECT if self.config.step_up else 10,50-known,watch_slots,probe):break
+                if len(selected)>=min(STEP_UP_SELECT if self.config.step_up else 10,CARD_LIMIT-known,watch_slots,probe):break
             n_selected=len(selected)
             if self.holdout:
                 # The rest of this round's random order, and what coins did not allow.

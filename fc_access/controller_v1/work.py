@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import timedelta
 import json
 
-from .store import encode
+from .store import CARD_LIMIT, encode
 from .protocol import MAINTENANCE, delivery_command, delivery_response
 from fc_access.production_v1.contracts import stamp
 from fc_access.production_v1.bulk import parameters, classify, assess_effect as bulk_effect
@@ -215,7 +215,7 @@ def validate(store, c):
     if op=='move':
         inv=store.db.execute("SELECT id FROM c4_commands WHERE state='DONE' AND json_extract(body,'$.operation')='transfer_list' ORDER BY rowid DESC LIMIT 1").fetchone()
         pile=shared_read(store,inv[0],'transfer_list') if inv else None
-        if not pile or not pile['coverage']['complete'] or len(pile['result']['auctions'])>=50 or any(r['item']['item_id']==p['item_id'] for r in pile['result']['auctions']):raise ValueError('move_capacity_required')
+        if not pile or not pile['coverage']['complete'] or len(pile['result']['auctions'])>=CARD_LIMIT or any(r['item']['item_id']==p['item_id'] for r in pile['result']['auctions']):raise ValueError('move_capacity_required')
     # A listing may start at the card's low (config.list_start 'low'); never above it
     # unless it is the one-tick start below the buy-now.
     listing_rules(store,p,t['definition_id'],start_limit=member['resale_price'] if getattr(store,'list_start','tick')=='low' and not held else None)
@@ -636,7 +636,7 @@ class Work:
         op='list' if matches else 'move'
         if any(old==op for _,old,_ in writes):return False # Consumed, even if not sent.
         if matches and (len(matches)!=1 or matches[0]['trade_state']!='inactive' or matches[0]['current_bid']!=0):return False
-        if not matches and len(pile['result']['auctions'])>=50:return False
+        if not matches and len(pile['result']['auctions'])>=CARD_LIMIT:return False
         moved=confirmed_move(s,t) if op=='list' else None
         win=moved['win'] if moved else self.c._read('watched')
         owned=self.c._read('owned_item',**t) if op=='move' else self.pile()
