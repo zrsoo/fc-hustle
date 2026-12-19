@@ -559,3 +559,6 @@ Correction: 94642be2 stalled in document refresh; the watchdog restarted it at 2
 18:25 Dec 19: automatic restart NO_FRESH_NATIVE_SUCCESS (page freeze); fe9c1632 -> 5edc55ca, healthy 18:27.
 19:45 Dec 19: first live LOW_ABOVE_HISTORY skip, correct: 244067 low 11,750 against a 2-day median of 6,400.
 20:16 Dec 19: relaunch after 21 refusals in a row (19:24-20:13, 51 min); 5edc55ca -> fe63e462, healthy 20:18. Weekly buying so far: 62 wins, 343,850 coins, 33 sold for +31,065.
+
+22:25 Dec 19: automatic restart PERSISTENT_MISSING_DIAGNOSTICS (page freeze from 22:24); fe63e462 -> dfc5c134, healthy 22:27.
+Correction: the 15:25 and 18:25 freezes on Dec 19 were logged or reported as "laptop in use" from GetLastInputInfo. The last input matched the restart itself (recovery.ps1 clicks and sends ENTER), so it does not show that a person was there; for all three freezes nothing else shows use. Freeze stops this month: 59, spread over the whole hour; cause still open.
