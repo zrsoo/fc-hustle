@@ -546,3 +546,5 @@ Correction: 94642be2 stalled in document refresh; the watchdog restarted it at 2
 05:19 Dec 19: relaunch after 20 refusals in a row (04:29-05:18); 5b621ceb -> cf6aebbf, healthy 05:21. The 04:21 relaunch was followed by 3 accepted bids at 04:25-04:26 (2 wins, 10,500), then refusals again from 04:29.
 
 08:25 Dec 19: relaunch after 20 refusals in a row (07:35-08:25); cf6aebbf -> 89806e3d, healthy 08:28. Weekly buying so far: 33 wins, 175,350 coins, 8 sold; 12 of the wins came from bids sent 07:02-07:30.
+
+09:15 Dec 19: buying blocked by our own 50-card limit (controller.py: len(physical)>=50 or known>=50 -> CAPACITY_FULL; same 50 in work.py move checks and the batch size). 50 cards held since 08:39 (31 weekly, 19 stuck flips), 92,441 coins free, no bid after 08:36 although EA had just accepted 6 in a row. Searching goes on while full and used up the 280/h search budget (SEARCH_BUDGET hold from 09:12). The account real Transfer List size has never been read (only Transfer Targets = 50 in 001c-03). Asked the user whether to raise it; nothing changed yet.
