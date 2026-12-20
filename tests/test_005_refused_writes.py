@@ -123,6 +123,49 @@ class RefusedWrites(unittest.TestCase):
         self.assertEqual(self.work(h), [('list', 'CONFIRMED')]*3)
         self.assertEqual([r['trade_state'] for r in h.ea.inventory], ['active']*3)
 
+    def unsent_relist(self, h):
+        """A relist all the service refused before queueing it, in a process that stopped
+        before it could release the intent (no command, no event, no marker)."""
+        real = h.store.enqueue
+        def refuse(c, peer):
+            if c['operation'] == 'relist_all': raise ValueError('local_rejected')
+            return real(c, peer)
+        self.due(h)
+        with patch.object(h.store, 'enqueue', side_effect=refuse), patch.object(Work, 'released', return_value=False):
+            h.controller.work.maintenance()
+        self.assertEqual(self.work(h), [('relist_all', 'UNKNOWN')])
+        return h.store.db.execute('SELECT id FROM c4_work').fetchone()[0]
+
+    def test_an_unsent_relist_is_released_after_more_cards_expire(self):
+        # Live 2026-12-20: a stop cut off a relist all of 5 cards before it was queued. With
+        # more cards expired the next relist all was a new action, so the old one was never
+        # looked at again and blocked every relist as a consumed generation.
+        h = self.make(); self.inventory(h, sold=0, expired=3)
+        later = h.ea.inventory[2]; later.update(trade_state='active', expires=600); h.ea.save()
+        cid = self.unsent_relist(h)
+        later = h.ea.inventory[2]; later.update(trade_state='expired', expires=-1); h.ea.save()
+        self.due(h); h.controller.work.maintenance()
+        self.assertEqual(h.store.db.execute('SELECT id FROM c4_work_rejected').fetchall(), [(cid,)])
+        self.assertEqual(h.metrics('WRITE_UNSENT')[-1]['reason'], 'NOT_ENQUEUED')
+        self.assertEqual(self.work(h), [('relist_all', 'CONFIRMED')])
+        self.assertEqual([op for op, _ in effects(h)].count('relist_all'), 1, 'sent to EA once')
+        self.assertEqual([r['trade_state'] for r in h.ea.inventory], ['active']*3)
+
+    def test_recovery_keeps_an_undispatched_relist_that_may_have_reached_the_queue(self):
+        for mode in ('no_reply', 'event', 'queued', 'marker'):
+            with self.subTest(mode=mode):
+                h = self.make(); self.inventory(h, sold=0, expired=2)
+                cid = self.unsent_relist(h)
+                with h.store.db:
+                    if mode == 'no_reply': h.store.db.execute('UPDATE c4_work SET completed_at=NULL WHERE id=?', (cid,))
+                    elif mode == 'event': h.store.event(cid, 'INTENT', {})
+                    elif mode == 'queued':
+                        h.store.db.execute("INSERT INTO c4_commands SELECT id,body,'UNKNOWN',NULL FROM c4_work WHERE id=?", (cid,))
+                    else: h.store.db.execute('INSERT INTO c4_tombstones SELECT action,id FROM c4_work WHERE id=?', (cid,))
+                h.controller.work.recover_bulk()
+                self.assertEqual(h.controller.work.state(cid), 'UNKNOWN')
+                self.assertEqual(self.work(h, 'c4_work_rejected'), [])
+
     def test_a_relist_is_kept_while_a_read_cannot_prove_it_had_no_effect(self):
         for mode in ('too_soon', 'relisted', 'gone'):
             with self.subTest(mode=mode):

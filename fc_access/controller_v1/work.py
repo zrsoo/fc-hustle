@@ -339,6 +339,12 @@ class Work:
         for (cid,) in self.s.db.execute("""SELECT id FROM c4_work WHERE state!='CONFIRMED'
             AND dispatched_at IS NOT NULL ORDER BY rowid""").fetchall():
             self.release_refused(cid)
+        # A settled intent that provably never reached the queue is released here too: the
+        # next bulk write may cover other cards, a new action that never looks at the old
+        # one (live 2026-12-20: a relist all cut off by a stop blocked every later relist).
+        for (cid,) in self.s.db.execute("""SELECT id FROM c4_work WHERE state='UNKNOWN'
+            AND dispatched_at IS NULL ORDER BY rowid""").fetchall():
+            self.release_unsent(cid)
         row=self.s.db.execute("""SELECT id FROM c4_work WHERE state!='CONFIRMED'
             AND dispatched_at IS NOT NULL AND json_extract(body,'$.operation') IN ('clear_sold','relist_all','clear_lost')
             ORDER BY rowid LIMIT 1""").fetchone()
