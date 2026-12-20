@@ -575,3 +575,5 @@ Weekend Dec 19-20 closed (weekly share 1.0, card limit 50 then 100 from 10:38 Sa
 13:16 Dec 20: relaunch after 23 refusals in a row (12:16-13:15, 59 min); 5e2f7fb8 -> 656681a0, healthy 13:18. The relaunch script had read the run from weeklycheck.py, which prints nothing outside the weekend window; it now uses refusalrun.py.
 
 14:38 Dec 20: relaunch after 21 refusals in a row (13:49-14:36, 50 min); 656681a0 -> 1ac82d36, healthy 14:40. Relist all still refused since 09:31; every single relist confirmed.
+
+15:30 Dec 20: second relaunch inside one refusal run (41 refusals since 13:49, 101 min); 1ac82d36 -> 923f5ac4, healthy 15:32. The relaunch script now also waits until 50 min after the last start. Bid acceptance is not lower during relist-all outages: 103 of 367 (28%) inside five outages, 482 of 1,569 (31%) on the rest of those days.
