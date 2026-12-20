@@ -564,3 +564,5 @@ Correction: 94642be2 stalled in document refresh; the watchdog restarted it at 2
 Correction: the 15:25 and 18:25 freezes on Dec 19 were logged or reported as "laptop in use" from GetLastInputInfo. The last input matched the restart itself (recovery.ps1 clicks and sends ENTER), so it does not show that a person was there; for all three freezes nothing else shows use. Freeze stops this month: 59, spread over the whole hour; cause still open.
 
 03:16 Dec 20: relaunch after 30 refusals in a row (02:02-03:15, 73 min); dfc5c134 -> 16816425, healthy 03:18. Weekly buying so far: 72 wins, 427,100 coins, 37 sold for +35,405. Coins down to 22,786 and no sale since 22:30, so coins now limit buying.
+
+09:31 Dec 20: EA refuses relist all again (429, 521, 512, 426; last good one 09:21). The fallback relisted 50 cards one by one by 10:15, all confirmed. Coins ran out at 05:57; since then each sale pays for the next buys. Weekly buying so far: 80 wins, 463,650 coins, 40 sold for +38,470. Lows about 8% below Saturday 00:00.
