@@ -569,3 +569,5 @@ Correction: the 15:25 and 18:25 freezes on Dec 19 were logged or reported as "la
 
 11:15 Dec 20: relaunch after 25 refusals in a row (10:08-11:13, 67 min) with 16,256 coins free; 16816425 -> 5e2f7fb8, healthy 11:18. Relist all still refused; 54 of 54 single relists confirmed 10:15-11:14.
 10:25 Dec 20: correct LOW_ABOVE_HISTORY skip: 50574562 low 2,300 against a 2-day median of 925.
+
+Weekend Dec 19-20 closed (weekly share 1.0, card limit 50 then 100 from 10:38 Sat): 850 bids, 129 accepted (15%), 80 wins for 463,650; by Sunday 12:00 42 sold for +40,725 (21.1% on cost, median 4.2 h), 38 unsold at a cost of 270,200. Dec 12-13 for comparison: 27 wins for 196,900, 9 sold by Sunday 12:00 (+14,526), 24 recorded sold by now (+35,688, 21.0%). Sales per 6 h from Sat 00:00: 5, 6, 20, 6, 1, 4. Limits in turn: card limit (Sat 08:39-10:38), EA refusals, coins (Sun 05:57 on). FLIP began at 12:00; first flip win 12:13.
