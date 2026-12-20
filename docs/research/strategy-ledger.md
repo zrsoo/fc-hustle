@@ -582,3 +582,5 @@ Weekend Dec 19-20 closed (weekly share 1.0, card limit 50 then 100 from 10:38 Sa
 Bid acceptance has dropped: Dec 13 31%, Dec 14 36%, Dec 15 33%, Dec 16 38%, no bids Dec 17-18, Dec 19 18%, Dec 20 until 16:15 7%. By 6 h from Sat 00:00: 20, 27, 18, 7, 9, 8, 4 (to 16:15). Requests per 6 h are in the same range as Dec 13-16 (about 3,300-4,250 against 1,500-3,900). Cards held do not explain it: 49 cards on average in both Sat 12-18 (18%) and Sat 18-24 (7%). The two days without bids before Saturday did not help. Cause unknown, looks EA-side. A correlation study, not a test.
 
 18:15 Dec 20: relaunch after 21 refusals in a row (17:19-18:12, 55 min); 0a7b7bd2 -> 9ace4773, healthy 18:17. The run from 13:49 had ended at 16:35 after 65 refusals, 13 min after its third relaunch; 3 flips then used up the coins until 17:20.
+
+20:15 Dec 20: relaunch after 26 refusals in a row (19:02-20:12, 73 min); 9ace4773 -> b953ae3e, healthy 20:18. The 18:15 relaunch was followed by an accepted bid after 28 min. Relist all refused since 09:31, the longest outage so far; every single relist confirmed.
