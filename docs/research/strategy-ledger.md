@@ -584,3 +584,7 @@ Bid acceptance has dropped: Dec 13 31%, Dec 14 36%, Dec 15 33%, Dec 16 38%, no b
 18:15 Dec 20: relaunch after 21 refusals in a row (17:19-18:12, 55 min); 0a7b7bd2 -> 9ace4773, healthy 18:17. The run from 13:49 had ended at 16:35 after 65 refusals, 13 min after its third relaunch; 3 flips then used up the coins until 17:20.
 
 20:15 Dec 20: relaunch after 26 refusals in a row (19:02-20:12, 73 min); 9ace4773 -> b953ae3e, healthy 20:18. The 18:15 relaunch was followed by an accepted bid after 28 min. Relist all refused since 09:31, the longest outage so far; every single relist confirmed.
+
+21:15 Dec 20: second relaunch inside one refusal run (48 refusals since 19:02, 133 min) with 95,134 coins free; b953ae3e -> 5a4a06a8, healthy 21:17.
+EA relist all works again from 21:01 (refused 09:31-20:49, 11.5 h, the longest outage so far); no single relist failed in it.
+Market rise from about 20:35 Dec 20: median low +9% in the hour to 21:15 (53 cards); 9 cards sold 20:21-21:06 for +10,842 (4 weekly, 5 flips).
