@@ -566,3 +566,6 @@ Correction: the 15:25 and 18:25 freezes on Dec 19 were logged or reported as "la
 03:16 Dec 20: relaunch after 30 refusals in a row (02:02-03:15, 73 min); dfc5c134 -> 16816425, healthy 03:18. Weekly buying so far: 72 wins, 427,100 coins, 37 sold for +35,405. Coins down to 22,786 and no sale since 22:30, so coins now limit buying.
 
 09:31 Dec 20: EA refuses relist all again (429, 521, 512, 426; last good one 09:21). The fallback relisted 50 cards one by one by 10:15, all confirmed. Coins ran out at 05:57; since then each sale pays for the next buys. Weekly buying so far: 80 wins, 463,650 coins, 40 sold for +38,470. Lows about 8% below Saturday 00:00.
+
+11:15 Dec 20: relaunch after 25 refusals in a row (10:08-11:13, 67 min) with 16,256 coins free; 16816425 -> 5e2f7fb8, healthy 11:18. Relist all still refused; 54 of 54 single relists confirmed 10:15-11:14.
+10:25 Dec 20: correct LOW_ABOVE_HISTORY skip: 50574562 low 2,300 against a 2-day median of 925.
