@@ -596,3 +596,6 @@ Market rise from about 20:35 Dec 20: median low +9% in the hour to 21:15 (53 car
 02:20 Dec 21: relaunch after 40 refusals in a row (00:38-02:19, 101 min), held until the 02:19 relist round had relisted all 42 cards; d1e79dba -> bf8ce664, healthy 02:22. 246669 (weekly, paid 4,600) sold at 5,900 at 23:40 Dec 20 but the bot did not record it: it sold between the transfer-list read and the clear sold, which removed it; the coin balance matches it exactly.
 
 08:49 Dec 21: page freeze, automatic restart (PERSISTENT_MISSING_DIAGNOSTICS); bf8ce664 -> 29e37705. One bid at 09:14 ended UNKNOWN with an empty result (no network entry, no status); the balance did not move and nothing went live, not replayed. Since 04:29 EA accepted bids in short windows (10 in a row 04:29-04:35, 6 at 05:37); 4 bids lost by one step to the cap.
+
+14:06 Dec 21: page freeze, automatic restart (NO_FRESH_NATIVE_SUCCESS); 29e37705 -> 1c5f0ea2.
+EA relist all refused again from 13:14 Dec 21 (426, 429, 521, 512); the one-by-one fallback confirmed all 49 single relists to 14:15.
