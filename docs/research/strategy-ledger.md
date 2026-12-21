@@ -601,3 +601,5 @@ Market rise from about 20:35 Dec 20: median low +9% in the hour to 21:15 (53 car
 EA relist all refused again from 13:14 Dec 21 (426, 429, 521, 512); the one-by-one fallback confirmed all 49 single relists to 14:15.
 
 15:22 Dec 21: relaunch after 27 refusals in a row (14:11-15:21, 71 min), held until the 8 cards expiring at 15:18 were relisted one by one; 1c5f0ea2 -> 0b49fe19, healthy 15:24.
+
+17:25 Dec 21: relaunch after 37 refusals in a row (15:42-17:24, 99 min); 0b49fe19 -> 61499716, healthy 17:27. Bronze keeper 50412366 (paid 1,800 Dec 16) sold at 16:59 at its 2,700 ask (+765), so it no longer inflates TOTAL. 236479 sold at 17:16; the balance read showed it two minutes before the bot recorded it. Guard skips: 265674 (11,250 vs 7,200), 50601068 (32,500 vs 2,200), 203483 (33,750 vs 700).
