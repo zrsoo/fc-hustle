@@ -599,3 +599,5 @@ Market rise from about 20:35 Dec 20: median low +9% in the hour to 21:15 (53 car
 
 14:06 Dec 21: page freeze, automatic restart (NO_FRESH_NATIVE_SUCCESS); 29e37705 -> 1c5f0ea2.
 EA relist all refused again from 13:14 Dec 21 (426, 429, 521, 512); the one-by-one fallback confirmed all 49 single relists to 14:15.
+
+15:22 Dec 21: relaunch after 27 refusals in a row (14:11-15:21, 71 min), held until the 8 cards expiring at 15:18 were relisted one by one; 1c5f0ea2 -> 0b49fe19, healthy 15:24.
