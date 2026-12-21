@@ -411,10 +411,20 @@ class Work:
             # executor's no-op mark on a command that was never inserted.
             if s.db.execute("SELECT 1 FROM c4_events WHERE id=? AND kind!='UNCERTAIN'",(cid,)).fetchone():return False
             return self._archive(cid,dict(reason='NOT_ENQUEUED'),'WRITE_UNSENT',reason='NOT_ENQUEUED')
-        # Queued: only the explicit withdrawal.
+        # Queued: the explicit withdrawal, or a command that can never be claimed.
         if command[0]!='UNKNOWN':return False
-        if not s.db.execute("SELECT 1 FROM c4_events WHERE id=? AND kind='ADMISSION_WITHDRAWN'",(cid,)).fetchone():return False
-        return self._archive(cid,dict(reason='ADMISSION_WITHDRAWN'),'WRITE_UNSENT',reason='ADMISSION_WITHDRAWN')
+        if s.db.execute("SELECT 1 FROM c4_events WHERE id=? AND kind='ADMISSION_WITHDRAWN'",(cid,)).fetchone():
+            return self._archive(cid,dict(reason='ADMISSION_WITHDRAWN'),'WRITE_UNSENT',reason='ADMISSION_WITHDRAWN')
+        # claim() is the only hand-off to the page: it takes WAITING commands only and writes
+        # CLAIMED (with the tombstone and dispatched_at checked above) in one transaction, and
+        # enqueue writes the WAITING row with its INTENT event. A settled command that went
+        # from the queue to UNKNOWN with that trail and nothing after it never reached the page
+        # and never can (live 2026-12-21: Edge restarted while a won card's listing waited in
+        # the queue; the unlisted card had no bulk proof and blocked every relist for 40 min).
+        if row[2] is None:return False
+        kinds={k for (k,) in s.db.execute('SELECT kind FROM c4_events WHERE id=?',(cid,))}
+        if 'INTENT' not in kinds or not kinds<={'INTENT','UNCERTAIN'}:return False
+        return self._archive(cid,dict(reason='NEVER_CLAIMED'),'WRITE_UNSENT',reason='NEVER_CLAIMED')
 
     def release_no_effect(self,after):
         """A relist gives every listed card a new trade id. An unconfirmed relist

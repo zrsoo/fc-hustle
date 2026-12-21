@@ -166,6 +166,42 @@ class RefusedWrites(unittest.TestCase):
                 self.assertEqual(h.controller.work.state(cid), 'UNKNOWN')
                 self.assertEqual(self.work(h, 'c4_work_rejected'), [])
 
+    def queued_unclaimed(self, h, cid, state='UNKNOWN', kinds=('INTENT', 'UNCERTAIN')):
+        """The queue's trail of a command enqueued and then given up unclaimed."""
+        with h.store.db:
+            h.store.db.execute("INSERT INTO c4_commands SELECT id,body,?,NULL FROM c4_work WHERE id=?", (state, cid))
+            for kind in kinds: h.store.event(cid, kind, {})
+
+    def test_a_queued_relist_the_page_never_claimed_is_released(self):
+        # Live 2026-12-21: Edge restarted while a won card's listing waited in the queue.
+        # The executor gave up (UNCERTAIN), the page never claimed it, and the unlisted card
+        # left the transfer list without a bulk proof, so every later relist failed.
+        h = self.make(); self.inventory(h, sold=0, expired=2)
+        cid = self.unsent_relist(h)
+        self.queued_unclaimed(h, cid)
+        h.controller.work.recover_bulk()
+        self.assertEqual([op for op, _ in self.work(h, 'c4_work_rejected')], ['relist_all'])
+        reason = h.store.db.execute("SELECT body FROM c4_metrics WHERE kind='WRITE_UNSENT'").fetchone()[0]
+        self.assertIn('NEVER_CLAIMED', reason)
+        self.due(h); h.controller.work.maintenance()
+        self.assertEqual(self.work(h), [('relist_all', 'CONFIRMED')])
+
+    def test_a_queued_command_that_may_reach_the_page_is_kept(self):
+        for mode in ('claimed', 'waiting', 'answered', 'no_intent', 'no_reply'):
+            with self.subTest(mode=mode):
+                h = self.make(); self.inventory(h, sold=0, expired=2)
+                cid = self.unsent_relist(h)
+                if mode == 'claimed': self.queued_unclaimed(h, cid, kinds=('INTENT', 'CLAIMED', 'UNCERTAIN'))
+                elif mode == 'waiting': self.queued_unclaimed(h, cid, state='WAITING', kinds=('INTENT',))
+                elif mode == 'answered': self.queued_unclaimed(h, cid, kinds=('INTENT', 'RESULT'))
+                elif mode == 'no_intent': self.queued_unclaimed(h, cid, kinds=('UNCERTAIN',))
+                else:
+                    self.queued_unclaimed(h, cid)
+                    with h.store.db: h.store.db.execute('UPDATE c4_work SET completed_at=NULL WHERE id=?', (cid,))
+                h.controller.work.recover_bulk()
+                self.assertEqual(h.controller.work.state(cid), 'UNKNOWN')
+                self.assertEqual(self.work(h, 'c4_work_rejected'), [])
+
     def test_a_relist_is_kept_while_a_read_cannot_prove_it_had_no_effect(self):
         for mode in ('too_soon', 'relisted', 'gone'):
             with self.subTest(mode=mode):
